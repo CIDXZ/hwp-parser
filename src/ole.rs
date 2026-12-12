@@ -1,0 +1,126 @@
+// Copyright (c) 2026 Boddeti Rahul Naidu
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use cfb::CompoundFile;
+use std::io::{Cursor, Read, Seek};
+
+pub struct HwpOleReader {
+    pub file_header: Vec<u8>,
+    pub doc_info: Vec<u8>,
+    pub body_sections: Vec<Vec<u8>>,
+    pub bin_data: Vec<(String, Vec<u8>)>, // (stream name, raw data) from BinData storage
+    pub is_compressed: bool,
+}
+
+impl HwpOleReader {
+    /// Open an HWP file from a filesystem path (CLI usage).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, Box<dyn std::error::Error>> {
+        let file = std::fs::File::open(path)?;
+        let cfb = CompoundFile::open(file)?;
+        Self::from_cfb(cfb)
+    }
+
+    /// Parse an HWP file from in-memory bytes (WASM usage).
+    pub fn from_bytes(data: &[u8]) -> Result<Self, Box<dyn std::error::Error>> {
+        let cursor = Cursor::new(data);
+        let cfb = CompoundFile::open(cursor)?;
+        Self::from_cfb(cfb)
+    }
+
+    fn from_cfb<R: Read + Seek>(mut cfb: CompoundFile<R>) -> Result<Self, Box<dyn std::error::Error>> {
+        // Read FileHeader (always uncompressed, 256 bytes)
+        let file_header = Self::read_stream(&mut cfb, "/FileHeader")?;
+
+        // Parse compression flag from FileHeader
+        // Offset 36: DWORD properties, bit 0 = compressed
+        let is_compressed = if file_header.len() >= 40 {
+            let props = u32::from_le_bytes([
+                file_header[36],
+                file_header[37],
+                file_header[38],
+                file_header[39],
+            ]);
+            (props & 0x01) != 0
+        } else {
+            false
+        };
+
+        // Read DocInfo stream
+        let doc_info_raw = Self::read_stream(&mut cfb, "/DocInfo")?;
+        let doc_info = if is_compressed {
+            Self::decompress(&doc_info_raw)?
+        } else {
+            doc_info_raw
+        };
+
+        // Read BodyText sections
+        let mut body_sections = Vec::new();
+        let mut section_idx = 0;
+        loop {
+            let path = format!("/BodyText/Section{}", section_idx);
+            match Self::read_stream(&mut cfb, &path) {
+                Ok(raw) => {
+                    let data = if is_compressed {
+                        Self::decompress(&raw)?
+                    } else {
+                        raw
+                    };
+                    body_sections.push(data);
+                    section_idx += 1;
+                }
+                Err(_) => break,
+            }
+        }
+
+        // Read BinData streams (images, OLE objects)
+        let mut bin_data = Vec::new();
+        let mut bin_idx = 1;
+        loop {
+            let base = format!("/BinData/BIN{:04}", bin_idx);
+            let mut found = false;
+            for ext in &["", ".bmp", ".png", ".jpg", ".jpeg", ".gif", ".tmp", ".ole"] {
+                let path = format!("{}{}", base, ext);
+                if let Ok(raw) = Self::read_stream(&mut cfb, &path) {
+                    let stream_name = format!("BIN{:04}{}", bin_idx, ext);
+                    bin_data.push((stream_name, raw));
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                break;
+            }
+            bin_idx += 1;
+        }
+
+        Ok(HwpOleReader {
+            file_header,
+            doc_info,
+            body_sections,
+            bin_data,
+            is_compressed,
+        })
+    }
+
+    fn read_stream<R: Read + Seek>(
+        cfb: &mut CompoundFile<R>,
+        path: &str,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut stream = cfb.open_stream(path)?;
+        let mut data = Vec::new();
+        stream.read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    fn decompress(data: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        use flate2::read::DeflateDecoder;
+        let mut decoder = DeflateDecoder::new(Cursor::new(data));
+        let mut decompressed = Vec::new();
+        decoder.read_to_end(&mut decompressed)?;
+        Ok(decompressed)
+    }
+}

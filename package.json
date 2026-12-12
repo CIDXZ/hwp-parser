@@ -1,0 +1,55 @@
+{
+  "name": "hwp-parser",
+  "version": "0.1.0",
+  "description": "Fast HWP 5.0 (Hangul Word Processor, 한글) to HTML converter. Rust compiled to WebAssembly, runs in Node and the browser.",
+  "license": "MPL-2.0",
+  "author": "Boddeti Rahul Naidu",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CIDXZ/hwp-parser.git"
+  },
+  "homepage": "https://github.com/CIDXZ/hwp-parser#readme",
+  "bugs": "https://github.com/CIDXZ/hwp-parser/issues",
+  "keywords": [
+    "hwp",
+    "hangul",
+    "hancom",
+    "korean",
+    "한글",
+    "parser",
+    "html",
+    "converter",
+    "wasm",
+    "webassembly"
+  ],
+  "main": "./dist/node/hwp_parser.js",
+  "types": "./dist/node/hwp_parser.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/node/hwp_parser.d.ts",
+      "default": "./dist/node/hwp_parser.js"
+    },
+    "./web": {
+      "types": "./dist/web/hwp_parser.d.ts",
+      "default": "./dist/web/hwp_parser.js"
+    },
+    "./web/hwp_parser_bg.wasm": "./dist/web/hwp_parser_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/node/",
+    "dist/web/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build:node": "wasm-pack build --target nodejs --release --out-dir dist/node --no-pack && node scripts/postbuild.cjs",
+    "build:web": "wasm-pack build --target web --release --out-dir dist/web --no-pack && node scripts/postbuild.cjs",
+    "build": "npm run build:node && npm run build:web",
+    "test": "node scripts/snapshots.cjs",
+    "prepublishOnly": "npm run build && npm test"
+  }
+}

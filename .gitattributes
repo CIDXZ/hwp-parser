@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.hwp binary
+*.wasm binary
+snapshots/*.html text eol=lf
