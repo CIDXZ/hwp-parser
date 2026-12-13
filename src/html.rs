@@ -7,6 +7,7 @@
 /// Render HwpDocument to HTML
 
 use crate::model::*;
+use crate::text::map_symbol_pua;
 use base64::Engine as _;
 use std::fmt::Write;
 
@@ -1347,6 +1348,8 @@ fn colorref_to_rgb(colorref: u32) -> (u8, u8, u8) {
     (r, g, b)
 }
 
+/// Escape text for HTML. Symbol font characters (Wingdings arrows, check
+/// marks) are mapped to standard Unicode so they render without the font.
 fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -1362,7 +1365,7 @@ fn escape_html(s: &str) -> String {
                         '&' => base.push_str("&amp;"),
                         '<' => base.push_str("&lt;"),
                         '>' => base.push_str("&gt;"),
-                        _ => base.push(nc),
+                        _ => base.push(map_symbol_pua(nc)),
                     }
                 }
                 let mut sub = String::new();
@@ -1373,7 +1376,7 @@ fn escape_html(s: &str) -> String {
                         '&' => sub.push_str("&amp;"),
                         '<' => sub.push_str("&lt;"),
                         '>' => sub.push_str("&gt;"),
-                        _ => sub.push(nc),
+                        _ => sub.push(map_symbol_pua(nc)),
                     }
                 }
                 let _ = write!(out, "<ruby>{}<rp>(</rp><rt>{}</rt><rp>)</rp></ruby>", base, sub);
@@ -1384,7 +1387,7 @@ fn escape_html(s: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\n' => out.push_str("<br>"),
             '\t' => out.push_str("<span class=\"htab\"></span>"),
-            _ => out.push(c),
+            _ => out.push(map_symbol_pua(c)),
         }
     }
     out

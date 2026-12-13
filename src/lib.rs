@@ -18,6 +18,22 @@ pub mod zip;
 
 pub use text::MarkdownOptions;
 
+/// Options for [`parse_with`].
+#[derive(Debug, Clone, Copy)]
+pub struct ParseOptions {
+    /// Decode embedded pictures. When false, `HwpDocument::images` still has
+    /// one entry per picture with its MIME type (from the file extension),
+    /// but `data` is empty. Skipping this makes text and Markdown extraction
+    /// much faster on documents with large pictures.
+    pub images: bool,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        ParseOptions { images: true }
+    }
+}
+
 use header::FileHeader;
 use ole::HwpOleReader;
 use record::parse_records;
@@ -28,17 +44,22 @@ use record::parse_records;
 /// Use this if you want to walk the document yourself, or render it more
 /// than one way without parsing twice.
 pub fn parse(data: &[u8]) -> Result<model::HwpDocument, String> {
+    parse_with(data, ParseOptions::default())
+}
+
+/// [`parse`] with options, e.g. to skip decoding pictures.
+pub fn parse_with(data: &[u8], opts: ParseOptions) -> Result<model::HwpDocument, String> {
     if hwpx::is_zip(data) {
-        return hwpx::parse_hwpx(data);
+        return hwpx::parse_hwpx(data, opts.images);
     }
     if !data.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
         return Err("Not an HWP or HWPX file".into());
     }
-    parse_hwp(data)
+    parse_hwp(data, opts.images)
 }
 
-fn parse_hwp(data: &[u8]) -> Result<model::HwpDocument, String> {
-    let reader = HwpOleReader::from_bytes(data).map_err(|e| format!("OLE parse error: {}", e))?;
+fn parse_hwp(data: &[u8], load_images: bool) -> Result<model::HwpDocument, String> {
+    let reader = HwpOleReader::from_bytes_with(data, load_images).map_err(|e| format!("OLE parse error: {}", e))?;
     let fh = FileHeader::parse(&reader.file_header).map_err(|e| format!("Header error: {}", e))?;
 
     if fh.flags.encrypted {
@@ -48,7 +69,7 @@ fn parse_hwp(data: &[u8]) -> Result<model::HwpDocument, String> {
     let doc_records = parse_records(&reader.doc_info).map_err(|e| format!("DocInfo error: {}", e))?;
     let doc_info = docinfo::parse_doc_info(&doc_records);
 
-    let images = resolve_images(&doc_info, &reader);
+    let images = resolve_images(&doc_info, &reader, load_images);
 
     let mut sections = Vec::new();
     for section_data in &reader.body_sections {
@@ -67,15 +88,16 @@ pub fn hwp_to_html(data: &[u8]) -> Result<String, String> {
 /// Convert an .hwp or .hwpx file to plain text. Paragraphs are lines, table rows are
 /// tab separated lines, and footnotes are listed after each section.
 pub fn hwp_to_text(data: &[u8]) -> Result<String, String> {
-    Ok(text::render_text(&parse(data)?))
+    Ok(text::render_text(&parse_with(data, ParseOptions { images: false })?))
 }
 
 /// Convert an .hwp or .hwpx file to GitHub flavoured Markdown.
 pub fn hwp_to_markdown(data: &[u8], opts: MarkdownOptions) -> Result<String, String> {
-    Ok(text::render_markdown(&parse(data)?, opts))
+    let doc = parse_with(data, ParseOptions { images: opts.embed_images })?;
+    Ok(text::render_markdown(&doc, opts))
 }
 
-fn resolve_images(doc_info: &model::DocInfo, reader: &HwpOleReader) -> Vec<model::ImageData> {
+fn resolve_images(doc_info: &model::DocInfo, reader: &HwpOleReader, load: bool) -> Vec<model::ImageData> {
     use flate2::read::DeflateDecoder;
     use std::io::Read as _;
 
@@ -99,6 +121,11 @@ fn resolve_images(doc_info: &model::DocInfo, reader: &HwpOleReader) -> Vec<model
             });
             continue;
         };
+
+        if !load {
+            images.push(model::ImageData { data: Vec::new(), mime_type: detect_mime(&[], &item.extension) });
+            continue;
+        }
 
         let data = if reader.is_compressed {
             let mut decoder = DeflateDecoder::new(std::io::Cursor::new(raw));

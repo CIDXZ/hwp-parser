@@ -1,50 +1,56 @@
 # hwp-parser
 
-Convert Hangul Word Processor (한글) documents, both `.hwp` (HWP 5.0) and
-`.hwpx` (OWPML), to HTML, Markdown or plain text. Written in Rust, compiled to
-a 370 KB WebAssembly module (150 KB gzipped), runs in Node and the browser.
+A lightweight converter for Hangul Word Processor (한글) documents, `.hwp`
+and `.hwpx`, to HTML, Markdown or plain text. The whole thing is a 170 KB
+(gzipped) WebAssembly module: small enough to send to a browser, and fast
+enough to run inside a free Cloudflare Worker.
 
 한글 문서(.hwp, .hwpx)를 HTML, 마크다운, 텍스트로 변환하는 가벼운
-Rust/WebAssembly 라이브러리입니다.
+라이브러리입니다. 170 KB(gzip) 크기라 브라우저나 Cloudflare Workers 무료
+플랜에서도 바로 쓸 수 있습니다.
 
 ```js
 import { hwpToHtml, hwpToMarkdown, hwpToText } from 'hwp-parser';
 import { readFileSync } from 'node:fs';
 
-const file = readFileSync('report.hwp');
+const file = readFileSync('report.hwp');   // or .hwpx
 const html = hwpToHtml(file);      // standalone page, formatting intact
 const md   = hwpToMarkdown(file);  // headings, lists, tables, links, footnotes
 const text = hwpToText(file);      // plain text for search and embeddings
 ```
 
-## Why this one
+## Why it exists
 
-Most HWP libraries are either full document viewers or unmaintained. This
-one does a single job: take an `.hwp` or `.hwpx` file and give back its content, as
-clean HTML with the formatting intact, as Markdown, or as plain text. That
-makes it a good fit for servers, search indexing, RAG pipelines and LLMs,
-email previews, or anywhere you want the content of a Korean government form
-without shipping an office suite.
+We needed HWP documents on a website without making visitors download a
+whole office suite. The existing WebAssembly option, rhwp, is a full viewer
+and editor: 29 MB of WASM (11 MB gzipped), plus a text measuring callback
+from the host. That is fine for a desktop style editor, but too heavy to ship
+to every visitor, and too slow to run per request on an edge function.
 
-|                    | hwp-parser       | @rhwp/core 0.9.2          | hwp.js        |
-|--------------------|------------------|---------------------------|---------------|
-| What it is         | HWP converter    | Full viewer and editor    | Viewer        |
-| Output             | HTML, Markdown, text | SVG pages, page HTML  | Canvas        |
-| WASM size          | 370 KB           | 29 MB                     | (pure JS)     |
-| HWPX               | Yes              | Yes                       | No            |
-| Last npm release   | 2026             | Dec 2026                  | 2020          |
-| License            | MPL-2.0          | MIT                       | Apache-2.0    |
+hwp-parser does one job: take the file and give back its content. No layout
+engine, no fonts, no canvas, no dependencies at runtime. Just bytes in, a
+string out.
 
-If you need page layout, editing or pixel accurate rendering, use rhwp. If you
-need the document's content as HTML, Markdown or text, fast and small, use
-this.
+|                                   | hwp-parser 0.3          | @rhwp/core 0.9.2          |
+|-----------------------------------|-------------------------|---------------------------|
+| What it is                        | Converter               | Full viewer and editor    |
+| Output                            | HTML, Markdown, text    | SVG pages, page HTML      |
+| WASM download                     | **390 KB (170 KB gzip)** | 29.2 MB (11.1 MB gzip)   |
+| Start-up (load and instantiate)   | **6 ms**                | 120 ms                    |
+| Time per document, median         | **5 ms** Markdown, 7 ms HTML | 273 ms page HTML     |
+| Fits the free Workers 10 ms CPU budget | **17 of 18** documents (Markdown), 18 of 18 (text) | 0 of 18 |
+| `.hwp` and `.hwpx`                | Yes                     | Yes                       |
+| Editing, page layout, printing    | No                      | Yes                       |
+| License                           | MPL-2.0                 | MIT                       |
 
-Speed: the bundled test documents convert in under a millisecond each. A set
-of 18 real Korean government and R&D forms (231 pages with tables, images,
-footnotes and multiple sections) converts in about 0.3 s to HTML and 0.2 s to
-Markdown or text, in total, in Node. On 12 HWPX files, HTML conversion took
-0.46 s in total against 4.5 s for rhwp's page HTML, with 99.3 to 100% of the
-same characters in the output.
+Measured on 18 real Korean government and R&D forms (231 pages with
+tables, pictures, footnotes and several sections each), warm, in Node 24.
+Both libraries extract the same text: 99.4% of rhwp's characters appear in
+our output and 99.98% of ours in rhwp's; the difference is mostly page
+numbers, which rhwp draws on every page.
+
+If you need page layout, editing or pixel accurate rendering, use rhwp. If
+you need the document's content, small and fast, use this.
 
 ### HWP and HWPX
 
@@ -111,6 +117,42 @@ input.addEventListener('change', async () => {
 Works with Vite, webpack 5 and other bundlers that understand
 `new URL('…', import.meta.url)`.
 
+The browser downloads the 170 KB module once and converts files locally, so
+documents never leave the visitor's machine.
+
+### Cloudflare Workers
+
+```js
+import { initSync, hwpToMarkdown } from 'hwp-parser/web';
+import wasm from 'hwp-parser/web/hwp_parser_bg.wasm';
+
+initSync({ module: wasm });   // once per isolate, not per request
+
+export default {
+  async fetch(request) {
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    return new Response(hwpToMarkdown(bytes), {
+      headers: { 'content-type': 'text/markdown; charset=utf-8' },
+    });
+  },
+};
+```
+
+A complete Worker with `?format=md|txt|html` and error handling is in
+[examples/cloudflare-worker](examples/cloudflare-worker). Its whole upload is
+391 KiB (172 KiB gzipped).
+
+The free plan gives each request 10 ms of CPU time. A typical document
+converts in about 5 ms, and Markdown and text skip decoding pictures, so they
+are the cheapest. Very large files go over: an HWPX with hundreds of KB of
+compressed XML, or HTML output that embeds several MB of pictures, can take
+15 to 75 ms. For those, use the paid plan (30 s by default) or convert in the
+browser instead.
+
+The web build is a plain ES module plus a `.wasm` file. It needs only
+WebAssembly, `TextEncoder` and `TextDecoder`, so it should also run on other
+edge runtimes. It is tested on Node and on Cloudflare's runtime (workerd).
+
 ### Rust
 
 ```toml
@@ -126,6 +168,8 @@ let text = hwp_parser::hwp_to_text(&bytes)?;
 
 // Or parse once and walk the document model yourself:
 let doc = hwp_parser::parse(&bytes)?;
+// Skip decoding pictures when you only need the text:
+let doc = hwp_parser::parse_with(&bytes, hwp_parser::ParseOptions { images: false })?;
 ```
 
 ### Command line

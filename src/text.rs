@@ -164,7 +164,8 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let img = self.doc.images.get(pic.bin_data_id.saturating_sub(1) as usize)?;
-        if img.data.is_empty() {
+        // Pictures that were not decoded still carry their MIME type.
+        if img.data.is_empty() && img.mime_type.is_empty() {
             return None;
         }
         if self.opts.embed_images && img.mime_type.starts_with("image/") {
@@ -408,7 +409,7 @@ impl<'a> Renderer<'a> {
 /// Symbol fonts (mostly Wingdings) store glyphs in the private use area
 /// U+F020-U+F0FF. In HTML the font draws them; in text they are invisible
 /// noise, so map the common ones to standard Unicode.
-fn map_symbol_pua(c: char) -> char {
+pub(crate) fn map_symbol_pua(c: char) -> char {
     match c as u32 {
         0xF09E => '·',
         0xF09F => '•',

@@ -31,7 +31,7 @@ pub fn is_zip(data: &[u8]) -> bool {
     data.len() >= 4 && data[0..4] == [0x50, 0x4B, 0x03, 0x04]
 }
 
-pub fn parse_hwpx(data: &[u8]) -> Result<HwpDocument, String> {
+pub fn parse_hwpx(data: &[u8], load_images: bool) -> Result<HwpDocument, String> {
     let zip = ZipArchive::open(data)?;
 
     if let Ok(m) = zip.read_string("META-INF/manifest.xml") {
@@ -47,9 +47,15 @@ pub fn parse_hwpx(data: &[u8]) -> Result<HwpDocument, String> {
     let mut bin_data = Vec::new();
     let mut images = Vec::new();
     for (id, href) in &pkg.bin_items {
-        let bytes = zip.read(href).unwrap_or_default();
         let ext = href.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        let mime = if bytes.is_empty() { String::new() } else { crate::detect_mime(&bytes, &ext) };
+        let (bytes, mime) = if !load_images {
+            let mime = if zip.contains(href) { crate::detect_mime(&[], &ext) } else { String::new() };
+            (Vec::new(), mime)
+        } else {
+            let bytes = zip.read(href).unwrap_or_default();
+            let mime = if bytes.is_empty() { String::new() } else { crate::detect_mime(&bytes, &ext) };
+            (bytes, mime)
+        };
         bin_data.push(BinDataItem { bin_type: BinDataType::Embedding, storage_id: bin_data.len() as u16 + 1, extension: ext });
         images.push(ImageData { data: bytes, mime_type: mime });
         bin_ids.0.push(id.clone());
@@ -63,7 +69,9 @@ pub fn parse_hwpx(data: &[u8]) -> Result<HwpDocument, String> {
     let mut sections = Vec::new();
     for path in &pkg.sections {
         let src = zip.read_string(path)?;
-        let root = xml::parse(&src).map_err(|e| format!("{}: {}", path, e))?;
+        // Line segment arrays are Hancom's cached line layout: about half the
+        // elements of a section and no content, so they are never built.
+        let root = xml::parse_skipping(&src, &["linesegarray"]).map_err(|e| format!("{}: {}", path, e))?;
         sections.push(SectionReader::new(&bin_ids).read(&root));
     }
     doc_info.section_count = sections.len() as u16;
@@ -86,19 +94,22 @@ impl Package {
         let hpf_path = zip
             .read_string("META-INF/container.xml")
             .ok()
-            .and_then(|s| xml::parse(&s).ok())
-            .and_then(|c| c.find("rootfile").and_then(|r| r.attr("full-path").map(str::to_string)))
+            .and_then(|s| {
+                let c = xml::parse(&s).ok()?;
+                c.find("rootfile").and_then(|r| r.attr_text("full-path").map(|p| p.into_owned()))
+            })
             .filter(|p| zip.contains(p))
             .unwrap_or_else(|| "Contents/content.hpf".to_string());
 
         let mut items: Vec<(String, String, String)> = Vec::new(); // id, href, media type
         let mut spine: Vec<String> = Vec::new();
-        if let Some(opf) = zip.read_string(&hpf_path).ok().and_then(|s| xml::parse(&s).ok()) {
+        let opf_src = zip.read_string(&hpf_path).unwrap_or_default();
+        if let Ok(opf) = xml::parse(&opf_src) {
             if let Some(manifest) = opf.find("manifest") {
                 for it in manifest.children_named("item") {
                     items.push((
-                        it.attr("id").unwrap_or("").to_string(),
-                        it.attr("href").unwrap_or("").to_string(),
+                        it.attr_text("id").unwrap_or_default().into_owned(),
+                        it.attr_text("href").unwrap_or_default().into_owned(),
                         it.attr("media-type").unwrap_or("").to_string(),
                     ));
                 }
@@ -182,7 +193,7 @@ fn flag(e: &Element, name: &str) -> bool {
 
 /// Children with `hp:switch` blocks resolved to their `hp:default` branch
 /// (or the first `hp:case` when there is no default).
-fn resolved_children(e: &Element) -> Vec<&Element> {
+fn resolved_children<'e, 'a>(e: &'e Element<'a>) -> Vec<&'e Element<'a>> {
     let mut out = Vec::new();
     for c in e.elements() {
         if c.name == "switch" {
@@ -362,7 +373,7 @@ fn parse_header(head: &Element, bin_ids: &BinIds) -> DocInfo {
             if let Some(ff) = faces.children_named("fontface").find(|f| f.attr("lang") == Some(lang)) {
                 let fonts: Vec<(usize, FaceName)> = ff
                     .children_named("font")
-                    .map(|f| (id_of(f), FaceName { name: f.attr("face").unwrap_or("").to_string() }))
+                    .map(|f| (id_of(f), FaceName { name: f.attr_text("face").unwrap_or_default().into_owned() }))
                     .collect();
                 info.face_names.extend(by_id(fonts, 0, || FaceName { name: String::new() }));
             }
@@ -392,7 +403,7 @@ fn parse_header(head: &Element, bin_ids: &BinIds) -> DocInfo {
     if let Some(bs) = ref_list.child("bullets") {
         let items = bs
             .children_named("bullet")
-            .map(|b| (id_of(b), Bullet { bullet_char: b.attr("char").and_then(|c| c.chars().next()).unwrap_or('-') }))
+            .map(|b| (id_of(b), Bullet { bullet_char: b.attr_text("char").and_then(|c| c.chars().next()).unwrap_or('-') }))
             .collect();
         info.bullets = by_id(items, 1, || Bullet { bullet_char: '-' });
     }
@@ -409,8 +420,8 @@ fn parse_header(head: &Element, bin_ids: &BinIds) -> DocInfo {
                 (
                     id_of(s),
                     Style {
-                        name: s.attr("name").unwrap_or("").to_string(),
-                        en_name: s.attr("engName").unwrap_or("").to_string(),
+                        name: s.attr_text("name").unwrap_or_default().into_owned(),
+                        en_name: s.attr_text("engName").unwrap_or_default().into_owned(),
                         style_type: if s.attr("type") == Some("CHAR") { 1 } else { 0 },
                         next_style_id: uint(s, "nextStyleIDRef") as u8,
                         para_shape_id: uint(s, "paraPrIDRef") as u16,
@@ -528,7 +539,7 @@ fn parse_para_pr(p: &Element) -> ParaShape {
     ps.tab_def_id = uint(p, "tabPrIDRef") as u16;
     let kids = resolved_children(p);
     for k in kids {
-        match k.name.as_str() {
+        match k.name {
             "align" => {
                 ps.alignment = match k.attr("horizontal").unwrap_or("JUSTIFY") {
                     "LEFT" => Alignment::Left,
@@ -552,7 +563,7 @@ fn parse_para_pr(p: &Element) -> ParaShape {
             "margin" => {
                 for m in k.elements() {
                     let v = int(m, "value");
-                    match m.name.as_str() {
+                    match m.name {
                         "intent" | "indent" => ps.indent = v,
                         "left" => ps.left_margin = v,
                         "right" => ps.right_margin = v,
@@ -738,12 +749,12 @@ impl<'a> SectionReader<'a> {
     }
 
     fn run_item(&mut self, e: &Element, b: &mut ParaBuilder) {
-        match e.name.as_str() {
+        match e.name {
             "t" => {
                 for n in &e.children {
                     match n {
                         Node::Text(s) => b.push_str(s),
-                        Node::Element(inl) => match inl.name.as_str() {
+                        Node::Element(inl) => match inl.name {
                             "tab" => b.push_char('\t'),
                             "lineBreak" => b.push_char('\n'),
                             "nbSpace" | "fwSpace" => b.push_char(' '),
@@ -843,7 +854,7 @@ impl<'a> SectionReader<'a> {
                 b.para.rubies.push(ruby);
             }
             // Overlapped characters (e.g. a circled digit) show their text.
-            "compose" => b.push_str(e.attr("composeText").unwrap_or("")),
+            "compose" => b.push_str(&e.attr_text("composeText").unwrap_or_default()),
             "tbl" => {
                 let t = self.table(e);
                 b.embedded.push(ContentItem::Table(t));
@@ -942,7 +953,7 @@ impl<'a> SectionReader<'a> {
         let position = gso_position(e);
         let as_char = position.as_char;
 
-        let item = match e.name.as_str() {
+        let item = match e.name {
             "pic" => {
                 let id = e
                     .find("img")
@@ -964,7 +975,7 @@ impl<'a> SectionReader<'a> {
                     let content = self.sub_list(dt);
                     ContentItem::TextBox(TextBox { width, height, content, position })
                 } else {
-                    let shape_type = match e.name.as_str() {
+                    let shape_type = match e.name {
                         "line" | "connectLine" => DrawingType::Line,
                         "ellipse" => DrawingType::Ellipse,
                         "arc" => DrawingType::Arc,

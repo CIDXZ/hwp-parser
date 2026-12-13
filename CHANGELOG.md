@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.1
+
+New:
+
+- Cloudflare Workers example (`examples/cloudflare-worker`), tested on
+  workerd. The whole Worker is 391 KiB (172 KiB gzipped).
+- Rust: `parse_with(data, ParseOptions { images: false })` parses without
+  decoding pictures.
+
+Faster:
+
+- Text and Markdown no longer decode pictures they never use (unless
+  `embedImages` is set). On a 3 MB document with large pictures, Markdown
+  went from about 300 ms to 40 ms.
+- HWPX parsing is about twice as fast: the XML tree borrows from the source,
+  attributes are read on demand, Hancom's cached line layout is skipped, and
+  ZIP entries inflate in one pass.
+- Decompression uses the zlib-rs backend, 25 to 30% faster than miniz_oxide
+  in WebAssembly, for 16 KB more gzipped.
+
+Fixed:
+
+- HTML now maps symbol font characters (Wingdings arrows, check marks) to
+  standard Unicode, as Markdown and text already did. They showed as empty
+  boxes without the font.
+
 ## 0.3.0
 
 New:

@@ -1,0 +1,15 @@
+{
+  "name": "hwp-parser-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "hwp-parser": "^0.3.1"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

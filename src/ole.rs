@@ -29,17 +29,23 @@ impl HwpOleReader {
     pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, Box<dyn std::error::Error>> {
         let file = std::fs::File::open(path)?;
         let cfb = CompoundFile::open(file)?;
-        Self::from_cfb(cfb)
+        Self::from_cfb(cfb, true)
     }
 
     /// Parse an HWP file from in-memory bytes (WASM usage).
     pub fn from_bytes(data: &[u8]) -> Result<Self, Box<dyn std::error::Error>> {
-        let cursor = Cursor::new(data);
-        let cfb = CompoundFile::open(cursor)?;
-        Self::from_cfb(cfb)
+        Self::from_bytes_with(data, true)
     }
 
-    fn from_cfb<R: Read + Seek>(mut cfb: CompoundFile<R>) -> Result<Self, Box<dyn std::error::Error>> {
+    /// Like `from_bytes`. With `load_bin_data` false, BinData streams are
+    /// listed but not read, so `bin_data` holds names with empty data.
+    pub fn from_bytes_with(data: &[u8], load_bin_data: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        let cursor = Cursor::new(data);
+        let cfb = CompoundFile::open(cursor)?;
+        Self::from_cfb(cfb, load_bin_data)
+    }
+
+    fn from_cfb<R: Read + Seek>(mut cfb: CompoundFile<R>, load_bin_data: bool) -> Result<Self, Box<dyn std::error::Error>> {
         // Read FileHeader (always uncompressed, 256 bytes)
         let file_header = Self::read_stream(&mut cfb, "/FileHeader")?;
 
@@ -94,7 +100,9 @@ impl HwpOleReader {
         names.sort_unstable();
         let mut bin_data = Vec::new();
         for name in names {
-            if let Ok(raw) = Self::read_stream(&mut cfb, &format!("/BinData/{}", name)) {
+            if !load_bin_data {
+                bin_data.push((name, Vec::new()));
+            } else if let Ok(raw) = Self::read_stream(&mut cfb, &format!("/BinData/{}", name)) {
                 bin_data.push((name, raw));
             }
         }

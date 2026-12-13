@@ -21,6 +21,7 @@ struct Entry {
     method: u16,
     flags: u16,
     compressed_size: usize,
+    uncompressed_size: usize,
     local_offset: usize,
 }
 
@@ -70,13 +71,14 @@ impl<'a> ZipArchive<'a> {
             let flags = u16_at(data, p + 8).unwrap_or(0);
             let method = u16_at(data, p + 10).unwrap_or(0);
             let compressed_size = u32_at(data, p + 20).unwrap_or(0) as usize;
+            let uncompressed_size = u32_at(data, p + 24).unwrap_or(0) as usize;
             let name_len = u16_at(data, p + 28).unwrap_or(0) as usize;
             let extra_len = u16_at(data, p + 30).unwrap_or(0) as usize;
             let comment_len = u16_at(data, p + 32).unwrap_or(0) as usize;
             let local_offset = u32_at(data, p + 42).unwrap_or(0) as usize;
             let name_bytes = data.get(p + 46..p + 46 + name_len).ok_or("ZIP: truncated entry name")?;
             let name = String::from_utf8_lossy(name_bytes).into_owned();
-            entries.push(Entry { name, method, flags, compressed_size, local_offset });
+            entries.push(Entry { name, method, flags, compressed_size, uncompressed_size, local_offset });
             p += 46 + name_len + extra_len + comment_len;
         }
         Ok(ZipArchive { data, entries })
@@ -118,6 +120,16 @@ impl<'a> ZipArchive<'a> {
         match e.method {
             0 => Ok(raw.to_vec()),
             8 => {
+                // Inflate in one go into a buffer of the size the directory
+                // promises; fall back to streaming if that size is wrong.
+                let expected = e.uncompressed_size;
+                if expected > 0 && (expected as u64) <= MAX_ENTRY_SIZE {
+                    let mut out = Vec::with_capacity(expected);
+                    let mut d = flate2::Decompress::new(false);
+                    if let Ok(flate2::Status::StreamEnd) = d.decompress_vec(raw, &mut out, flate2::FlushDecompress::Finish) {
+                        return Ok(out);
+                    }
+                }
                 let mut out = Vec::new();
                 flate2::read::DeflateDecoder::new(raw)
                     .take(MAX_ENTRY_SIZE)
@@ -130,8 +142,13 @@ impl<'a> ZipArchive<'a> {
     }
 
     pub fn read_string(&self, name: &str) -> Result<String, String> {
-        let bytes = self.read(name)?;
-        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-        Ok(String::from_utf8_lossy(bytes).into_owned())
+        let mut bytes = self.read(name)?;
+        if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            bytes.drain(..3);
+        }
+        Ok(match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        })
     }
 }

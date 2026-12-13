@@ -15,6 +15,9 @@ pub struct HwpDocument {
 
 #[derive(Debug, Clone)]
 pub struct ImageData {
+    /// Decoded bytes. Empty if the picture is missing, or if it was not
+    /// decoded (`ParseOptions { images: false }`); `mime_type` is set in the
+    /// second case.
     pub data: Vec<u8>,
     pub mime_type: String,
 }

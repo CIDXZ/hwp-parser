@@ -1,8 +1,8 @@
 [package]
 name = "hwp-parser"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
-description = "Fast HWP and HWPX (Hangul Word Processor) parser: convert .hwp and .hwpx to HTML, Markdown or plain text, in Rust and WebAssembly"
+description = "Lightweight HWP and HWPX (Hangul Word Processor) parser: .hwp and .hwpx to HTML, Markdown or text. Small enough for the browser and Cloudflare Workers"
 license = "MPL-2.0"
 authors = ["Boddeti Rahul Naidu"]
 repository = "https://github.com/CIDXZ/hwp-parser"
@@ -10,7 +10,7 @@ homepage = "https://github.com/CIDXZ/hwp-parser"
 readme = "README.md"
 keywords = ["hwp", "hwpx", "hangul", "korean", "markdown"]
 categories = ["parser-implementations", "wasm", "text-processing"]
-exclude = ["samples/", "snapshots/", "pkg/", "pkg-test/", "scripts/", ".github/"]
+exclude = ["samples/", "snapshots/", "pkg/", "pkg-test/", "scripts/", ".github/", "examples/"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -21,7 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 cfb = "0.10"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 encoding_rs = "0.8"
 base64 = "0.22"
 
