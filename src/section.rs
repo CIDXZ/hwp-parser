@@ -117,6 +117,7 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
         para_shape_id: 0,
         char_shapes: Vec::new(),
         hyperlinks: Vec::new(),
+        notes: Vec::new(),
         auto_numbers: Vec::new(),
         rubies: Vec::new(),
         floating: Vec::new(),
@@ -138,7 +139,7 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
     };
 
     let mut embedded: Vec<ContentItem> = Vec::new();
-    let mut ctrl_positions: Vec<usize> = Vec::new();
+    let mut decoded: Option<DecodedText> = None;
     let mut ctrl_index: usize = 0; // tracks which ctrl we're at when processing CTRL_HEADERs
 
     // Consume child records
@@ -156,9 +157,9 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
         match rec.tag_id {
             HWPTAG_PARA_TEXT if rec.level == child_level => {
                 let rec = ctx.advance().unwrap();
-                let (text, positions) = decode_hwp_text(&rec.data);
-                para.text = text;
-                ctrl_positions = positions;
+                let d = decode_hwp_text(&rec.data);
+                para.text = d.text.clone();
+                decoded = Some(d);
             }
             HWPTAG_PARA_CHAR_SHAPE if rec.level == child_level => {
                 let rec = ctx.advance().unwrap();
@@ -179,7 +180,10 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
                 };
 
                 // Track control position for text mapping
-                let char_pos = ctrl_positions.get(ctrl_index).copied().unwrap_or(0);
+                let char_pos = decoded
+                    .as_ref()
+                    .and_then(|d| d.ext_ctrl_positions.get(ctrl_index).copied())
+                    .unwrap_or(0);
                 ctrl_index += 1;
 
                 // Check if this is a table control: 'tbl ' = 0x7462_6C20
@@ -256,10 +260,12 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
                     // Footnote (4.3.10.4): paragraph list, 8 bytes garbage in ctrl data
                     let content = parse_list_content(ctx, child_level);
                     ctx.footnotes.push(Footnote { content });
+                    para.notes.push(NoteRef { char_pos, number: ctx.footnotes.len(), endnote: false });
                 } else if ctrl_id == make_4chid(b'e', b'n', b' ', b' ') {
                     // Endnote (4.3.10.4): paragraph list, 8 bytes garbage in ctrl data
                     let content = parse_list_content(ctx, child_level);
                     ctx.endnotes.push(Footnote { content });
+                    para.notes.push(NoteRef { char_pos, number: ctx.endnotes.len(), endnote: true });
                 } else if ctrl_id == make_4chid(b'c', b'o', b'l', b'd') {
                     // Column definition (Table 138/139): props at offset 4
                     if ctrl_rec.data.len() >= 6 {
@@ -305,13 +311,14 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
                         // Extract URL from command: "url;anchor;target;tooltip;"
                         let url = extract_hyperlink_url(&cmd);
                         if !url.is_empty() {
-                            para.hyperlinks.push(Hyperlink { char_pos, url });
+                            para.hyperlinks.push(Hyperlink { char_pos, end_pos: None, url });
                         }
                     }
                     skip_children(ctx, child_level);
                 } else if ctrl_id == make_4chid(b'p', b'g', b'n', b'p') {
-                    // Page number placeholder — can't render real page numbers in HTML
-                    para.auto_numbers.push(AutoNumber { char_pos, text: "#".to_string() });
+                    // Page number position (Table 149). This only says where Hancom
+                    // prints page numbers in the page margin; it is not inline text,
+                    // and continuous HTML has no pages, so it renders as nothing.
                     skip_children(ctx, child_level);
                 } else {
                     // Skip other control types (pghd, tcps, etc.)
@@ -328,6 +335,17 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
     // If nchars == 0, it's an empty paragraph (just a break)
     if nchars == 0 && para.text.is_empty() {
         para.text = String::new();
+    }
+
+    if let Some(d) = &decoded {
+        // Char shape run offsets are raw WCHAR offsets; convert to char indices.
+        for run in &mut para.char_shapes {
+            run.start_pos = d.char_index(run.start_pos as usize) as u32;
+        }
+        // A hyperlink ends at the first field end at or after its start.
+        for link in &mut para.hyperlinks {
+            link.end_pos = d.field_ends.iter().copied().find(|&e| e >= link.char_pos);
+        }
     }
 
     (para, embedded)
@@ -701,39 +719,115 @@ fn make_4chid(a: u8, b: u8, c: u8, d: u8) -> u32 {
 
 /// Decode HWP UTF-16LE text, returning the decoded string and
 /// positions of extended inline controls (for mapping to CTRL_HEADER records).
-fn decode_hwp_text(data: &[u8]) -> (String, Vec<usize>) {
-    let mut result = String::new();
-    let mut ctrl_positions = Vec::new(); // char index in result where each ctrl appears
-    let mut i = 0;
+/// Result of decoding a PARA_TEXT record.
+struct DecodedText {
+    text: String,
+    /// Decoded char index of each *extended* control, in order. Extended
+    /// controls are the ones followed by a CTRL_HEADER record, so the n-th
+    /// entry here belongs to the n-th CTRL_HEADER of the paragraph.
+    ext_ctrl_positions: Vec<usize>,
+    /// Decoded char index of each field end (inline control 4), in order.
+    field_ends: Vec<usize>,
+    /// raw_to_char[r] = decoded char index at raw WCHAR offset r. Char shape
+    /// runs and other paragraph offsets are stored in raw WCHAR units, where
+    /// every control occupies 8 WCHARs.
+    raw_to_char: Vec<usize>,
+}
 
-    while i + 1 < data.len() {
-        let ch = u16::from_le_bytes([data[i], data[i + 1]]);
-        i += 2;
+impl DecodedText {
+    fn char_index(&self, raw: usize) -> usize {
+        match self.raw_to_char.get(raw) {
+            Some(&c) => c,
+            None => self.raw_to_char.last().copied().unwrap_or(0),
+        }
+    }
+}
 
+/// Decode PARA_TEXT (spec 4.3.2 / Table 6).
+///
+/// Character kinds:
+/// - char controls, 1 WCHAR: 0, 10 (line break), 13 (para end), 24 (hyphen),
+///   25-29 (reserved), 30/31 (non-breaking / fixed-width space)
+/// - inline controls, 8 WCHARs, no CTRL_HEADER: 4 (field end), 5-8, 9 (tab), 19, 20
+/// - extended controls, 8 WCHARs, with a CTRL_HEADER: 1-3, 11, 12, 14-18, 21-23
+fn decode_hwp_text(data: &[u8]) -> DecodedText {
+    let words: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let mut out = DecodedText {
+        text: String::new(),
+        ext_ctrl_positions: Vec::new(),
+        field_ends: Vec::new(),
+        raw_to_char: Vec::with_capacity(words.len() + 1),
+    };
+    let mut nchars = 0usize;
+    let mut i = 0usize;
+
+    while i < words.len() {
+        let ch = words[i];
+        let width = match ch {
+            1..=9 | 11 | 12 | 14..=23 => 8,
+            _ => 1,
+        };
+        for _ in 0..width.min(words.len() - i) {
+            out.raw_to_char.push(nchars);
+        }
         match ch {
-            0 => {}                   // unusable (char control, no extra bytes)
-            1..=8 | 11 | 12 | 14..=23 => {
-                // Inline and extended controls: all occupy 8 WCHAR in text stream.
-                // Record the current char position (where the ctrl appears in decoded text).
-                ctrl_positions.push(result.chars().count());
-                // Skip the remaining 7 WCHAR = 14 bytes.
-                i += 14;
+            1..=3 | 11 | 12 | 14..=18 | 21..=23 => out.ext_ctrl_positions.push(nchars),
+            4 => out.field_ends.push(nchars),
+            9 => {
+                out.text.push('\t');
+                nchars += 1;
             }
-            9 => result.push('\t'),   // tab (char control)
-            10 => result.push('\n'),  // line break (char control)
-            13 => {} // paragraph break - don't add, it's implicit
-            24 => result.push('-'),   // hyphen (char control)
-            25..=29 => {}             // reserved (char control)
-            30 | 31 => result.push(' '), // non-breaking / fixed-width space
+            5..=8 | 19 | 20 => {}
+            10 => {
+                out.text.push('\n');
+                nchars += 1;
+            }
+            0 | 13 | 25..=29 => {}
+            24 => {
+                out.text.push('-');
+                nchars += 1;
+            }
+            30 | 31 => {
+                out.text.push(' ');
+                nchars += 1;
+            }
             _ => {
+                // UTF-16 surrogate pairs are combined; lone surrogates dropped.
+                if (0xD800..0xDC00).contains(&ch) && i + 1 < words.len() && (0xDC00..0xE000).contains(&words[i + 1]) {
+                    let hi = (ch as u32 - 0xD800) << 10;
+                    let lo = words[i + 1] as u32 - 0xDC00;
+                    if let Some(c) = char::from_u32(0x10000 + hi + lo) {
+                        out.text.push(map_hancom_pua(c));
+                        out.raw_to_char.push(nchars);
+                        nchars += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
                 if let Some(c) = char::from_u32(ch as u32) {
-                    result.push(c);
+                    out.text.push(c);
+                    nchars += 1;
                 }
             }
         }
+        i += width;
     }
+    out.raw_to_char.push(nchars);
+    out
+}
 
-    (result, ctrl_positions)
+/// Hancom fonts put a few common symbols in the supplementary private use
+/// area. Map the ones we know to their standard Unicode equivalents so they
+/// don't render as missing-glyph boxes.
+fn map_hancom_pua(c: char) -> char {
+    match c as u32 {
+        0xF0854 => '「',
+        0xF0855 => '」',
+        _ => c,
+    }
 }
 
 /// Parse ruby text (덧말) from CTRL_HEADER data (Table 151).
@@ -814,4 +908,45 @@ fn parse_char_shape_refs(data: &[u8]) -> Vec<TextRun> {
         i += 8;
     }
     runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(ws: &[u16]) -> Vec<u8> {
+        ws.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn tab_is_an_eight_wchar_inline_control() {
+        // "A" TAB(+6 data WCHARs + closing 9) "B" paragraph-end
+        let d = decode_hwp_text(&words(&[65, 9, 1056, 0, 256, 0, 0, 0, 9, 66, 13]));
+        assert_eq!(d.text, "A\tB");
+        assert!(d.ext_ctrl_positions.is_empty());
+    }
+
+    #[test]
+    fn extended_controls_record_positions_and_raw_offsets_map_to_chars() {
+        // secd (2) + cold (2) controls, then "가나", a field end, then "다"
+        let mut w = vec![2, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 2];
+        w.extend([0xAC00, 0xB098]);
+        w.extend([4, 0, 0, 0, 0, 0, 0, 4]);
+        w.extend([0xB2E4, 13]);
+        let d = decode_hwp_text(&words(&w));
+        assert_eq!(d.text, "가나다");
+        assert_eq!(d.ext_ctrl_positions, vec![0, 0]);
+        assert_eq!(d.field_ends, vec![2]);
+        // A char shape run starting at raw offset 16 starts at char 0;
+        // raw offset 26 (after the field end) is char 2.
+        assert_eq!(d.char_index(16), 0);
+        assert_eq!(d.char_index(26), 2);
+    }
+
+    #[test]
+    fn surrogate_pairs_and_hancom_brackets() {
+        // U+F0854 / U+F0855 are Hancom's private-use corner brackets.
+        let d = decode_hwp_text(&words(&[0xDB82, 0xDC54, 0xAC00, 0xDB82, 0xDC55]));
+        assert_eq!(d.text, "「가」");
+    }
 }

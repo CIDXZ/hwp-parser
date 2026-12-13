@@ -304,6 +304,7 @@ pub struct Paragraph {
     pub para_shape_id: u16,
     pub char_shapes: Vec<TextRun>, // char shape changes within the paragraph
     pub hyperlinks: Vec<Hyperlink>, // hyperlinks in this paragraph, in text order
+    pub notes: Vec<NoteRef>,        // footnote / endnote references, in text order
     pub auto_numbers: Vec<AutoNumber>, // inline auto-numbering substitutions
     pub rubies: Vec<RubyText>,     // ruby annotations (덧말) in text order
     pub floating: Vec<ContentItem>, // floating GSOs anchored to this paragraph (as_char=false)
@@ -311,8 +312,17 @@ pub struct Paragraph {
 
 #[derive(Debug, Clone)]
 pub struct Hyperlink {
-    pub char_pos: usize, // character position in decoded text where link starts
+    pub char_pos: usize,         // character position in decoded text where link starts
+    pub end_pos: Option<usize>,  // where the link field ends, if the end marker was found
     pub url: String,
+}
+
+/// Position of a footnote or endnote reference inside a paragraph.
+#[derive(Debug, Clone)]
+pub struct NoteRef {
+    pub char_pos: usize, // character position in decoded text
+    pub number: usize,   // 1-based index into Section.footnotes or Section.endnotes
+    pub endnote: bool,
 }
 
 #[derive(Debug, Clone)]

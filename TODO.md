@@ -1,6 +1,7 @@
 # HWP Parser TODO
 
 ## Completed
+- Markdown and plain text output (0.2.0)
 - OLE compound file parsing, zlib decompression
 - FileHeader (signature, version, flags)
 - Record parsing (TagID:10 + Level:10 + Size:12, extended size)
@@ -23,7 +24,7 @@
 
 - Table row heights: parsed from TABLE record offset 18 as UINT16[rows], applied as min-height/height on `<tr>`
 - Style definitions: HWPTAG_STYLE parsed (name, en_name, type, next_style_id, para_shape_id, char_shape_id) — not used for rendering since paragraphs reference shapes directly
-- Page number placeholder: `pgnp` control rendered as "#" via AutoNumber mechanism
+- Page number position (`pgnp`): parsed and ignored, since continuous HTML has no pages (0.1.1 fixed a stray "#" it used to insert)
 - Vector drawing rendering: line/rect/ellipse/arc/polygon/curve returned as Drawing items, rendered as inline SVG with basic shape outlines
 
 ---

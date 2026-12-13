@@ -26,6 +26,9 @@ jobs:
       - name: Native build
         run: cargo build --release
 
+      - name: Unit tests
+        run: cargo test --release
+
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 

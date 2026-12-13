@@ -1,7 +1,7 @@
 {
   "name": "hwp-parser",
-  "version": "0.1.0",
-  "description": "Fast HWP 5.0 (Hangul Word Processor, 한글) to HTML converter. Rust compiled to WebAssembly, runs in Node and the browser.",
+  "version": "0.2.0",
+  "description": "Fast HWP 5.0 (Hangul Word Processor, 한글) to HTML, Markdown and plain text converter. Rust compiled to WebAssembly, runs in Node and the browser.",
   "license": "MPL-2.0",
   "author": "Boddeti Rahul Naidu",
   "repository": {
@@ -19,6 +19,9 @@
     "parser",
     "html",
     "converter",
+    "markdown",
+    "text-extraction",
+    "rag",
     "wasm",
     "webassembly"
   ],
@@ -40,7 +43,8 @@
     "dist/node/",
     "dist/web/",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=18"

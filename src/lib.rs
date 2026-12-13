@@ -11,16 +11,19 @@ pub mod model;
 pub mod ole;
 pub mod record;
 pub mod section;
+pub mod text;
+
+pub use text::MarkdownOptions;
 
 use header::FileHeader;
 use ole::HwpOleReader;
 use record::parse_records;
 
-/// Convert HWP binary data to HTML string.
+/// Parse an .hwp file into the document model.
 ///
-/// Takes raw bytes of an .hwp file and returns the rendered HTML.
-/// Returns an error string if parsing fails.
-pub fn hwp_to_html(data: &[u8]) -> Result<String, String> {
+/// Use this if you want to walk the document yourself, or render it more
+/// than one way without parsing twice.
+pub fn parse(data: &[u8]) -> Result<model::HwpDocument, String> {
     let reader = HwpOleReader::from_bytes(data).map_err(|e| format!("OLE parse error: {}", e))?;
     let fh = FileHeader::parse(&reader.file_header).map_err(|e| format!("Header error: {}", e))?;
 
@@ -39,13 +42,23 @@ pub fn hwp_to_html(data: &[u8]) -> Result<String, String> {
         sections.push(section::parse_section(&section_records));
     }
 
-    let document = model::HwpDocument {
-        doc_info,
-        sections,
-        images,
-    };
+    Ok(model::HwpDocument { doc_info, sections, images })
+}
 
-    Ok(html::render_html(&document))
+/// Convert an .hwp file to a standalone HTML document.
+pub fn hwp_to_html(data: &[u8]) -> Result<String, String> {
+    Ok(html::render_html(&parse(data)?))
+}
+
+/// Convert an .hwp file to plain text. Paragraphs are lines, table rows are
+/// tab separated lines, and footnotes are listed after each section.
+pub fn hwp_to_text(data: &[u8]) -> Result<String, String> {
+    Ok(text::render_text(&parse(data)?))
+}
+
+/// Convert an .hwp file to GitHub flavoured Markdown.
+pub fn hwp_to_markdown(data: &[u8], opts: MarkdownOptions) -> Result<String, String> {
+    Ok(text::render_markdown(&parse(data)?, opts))
 }
 
 fn resolve_images(doc_info: &model::DocInfo, reader: &HwpOleReader) -> Vec<model::ImageData> {
@@ -113,8 +126,24 @@ fn detect_mime(data: &[u8], ext: &str) -> String {
 mod wasm {
     use wasm_bindgen::prelude::*;
 
+    /// Convert an .hwp file to a standalone HTML document.
     #[wasm_bindgen(js_name = "hwpToHtml")]
     pub fn hwp_to_html_wasm(data: &[u8]) -> Result<String, JsValue> {
         super::hwp_to_html(data).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Convert an .hwp file to plain text.
+    #[wasm_bindgen(js_name = "hwpToText")]
+    pub fn hwp_to_text_wasm(data: &[u8]) -> Result<String, JsValue> {
+        super::hwp_to_text(data).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Convert an .hwp file to Markdown. Pass `true` as the second argument
+    /// to embed pictures as base64 data URIs.
+    #[wasm_bindgen(js_name = "hwpToMarkdown")]
+    #[allow(non_snake_case)]
+    pub fn hwp_to_markdown_wasm(data: &[u8], embedImages: Option<bool>) -> Result<String, JsValue> {
+        let opts = super::MarkdownOptions { embed_images: embedImages.unwrap_or(false) };
+        super::hwp_to_markdown(data, opts).map_err(|e| JsValue::from_str(&e))
     }
 }

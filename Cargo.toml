@@ -1,14 +1,14 @@
 [package]
 name = "hwp-parser"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Fast HWP 5.0 (Hangul Word Processor) parser and HTML renderer, in Rust and WebAssembly"
+description = "Fast HWP 5.0 (Hangul Word Processor) parser: convert to HTML, Markdown or plain text, in Rust and WebAssembly"
 license = "MPL-2.0"
 authors = ["Boddeti Rahul Naidu"]
 repository = "https://github.com/CIDXZ/hwp-parser"
 homepage = "https://github.com/CIDXZ/hwp-parser"
 readme = "README.md"
-keywords = ["hwp", "hangul", "korean", "parser", "wasm"]
+keywords = ["hwp", "hangul", "korean", "markdown", "wasm"]
 categories = ["parser-implementations", "wasm", "text-processing"]
 exclude = ["samples/", "snapshots/", "pkg/", "pkg-test/", "scripts/", ".github/"]
 

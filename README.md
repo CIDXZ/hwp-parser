@@ -1,39 +1,48 @@
 # hwp-parser
 
-Convert HWP 5.0 documents (Hangul Word Processor, 한글) to HTML. Written in
-Rust, compiled to a 230 KB WebAssembly module, runs in Node and the browser.
+Convert HWP 5.0 documents (Hangul Word Processor, 한글) to HTML, Markdown or
+plain text. Written in Rust, compiled to a 230 KB WebAssembly module, runs in
+Node and the browser.
 
-한글(HWP 5.0) 문서를 HTML로 변환하는 가벼운 Rust/WebAssembly 라이브러리입니다.
+한글(HWP 5.0) 문서를 HTML, 마크다운, 텍스트로 변환하는 가벼운 Rust/WebAssembly
+라이브러리입니다.
 
 ```js
-import { hwpToHtml } from 'hwp-parser';
+import { hwpToHtml, hwpToMarkdown, hwpToText } from 'hwp-parser';
 import { readFileSync } from 'node:fs';
 
-const html = hwpToHtml(readFileSync('report.hwp'));
+const file = readFileSync('report.hwp');
+const html = hwpToHtml(file);      // standalone page, formatting intact
+const md   = hwpToMarkdown(file);  // headings, lists, tables, links, footnotes
+const text = hwpToText(file);      // plain text for search and embeddings
 ```
 
 ## Why this one
 
 Most HWP libraries are either full document viewers or unmaintained. This
-one does a single job: take an `.hwp` file and give back clean HTML with the
-formatting intact. That makes it a good fit for servers, search indexing,
-feeding documents to an LLM, email previews, or anywhere you want the content
-of a Korean government form without shipping an office suite.
+one does a single job: take an `.hwp` file and give back its content, as
+clean HTML with the formatting intact, as Markdown, or as plain text. That
+makes it a good fit for servers, search indexing, RAG pipelines and LLMs,
+email previews, or anywhere you want the content of a Korean government form
+without shipping an office suite.
 
 |                    | hwp-parser       | @rhwp/core 0.9.2          | hwp.js        |
 |--------------------|------------------|---------------------------|---------------|
-| What it is         | HWP to HTML      | Full viewer and editor    | Viewer        |
+| What it is         | HWP converter    | Full viewer and editor    | Viewer        |
+| Output             | HTML, Markdown, text | SVG pages, page HTML  | Canvas        |
 | WASM size          | 231 KB           | 29 MB                     | (pure JS)     |
 | HWPX               | Not yet          | Yes                       | No            |
 | Last npm release   | 2026             | Dec 2026                  | 2020          |
 | License            | MPL-2.0          | MIT                       | Apache-2.0    |
 
 If you need page layout, editing or pixel accurate rendering, use rhwp. If you
-need the document as HTML, fast and small, use this.
+need the document's content as HTML, Markdown or text, fast and small, use
+this.
 
 Speed: the bundled test documents convert in under a millisecond each. A set
-of 18 real Korean government and R&D forms (tables, images, footnotes,
-multi-section) converts in about 160 ms total in Node.
+of 18 real Korean government and R&D forms (231 pages with tables, images,
+footnotes and multiple sections) converts in about 0.3 s to HTML and 0.2 s to
+Markdown or text, in total, in Node.
 
 ## Install
 
@@ -51,13 +60,36 @@ const html = hwpToHtml(readFileSync('input.hwp'));
 writeFileSync('output.html', html);
 ```
 
-`hwpToHtml` throws if the file is not a valid HWP 5.0 document or is
-password protected.
+| Function | Returns |
+|---|---|
+| `hwpToHtml(bytes)` | A standalone HTML page with styles, tables, pictures (as base64) and footnotes |
+| `hwpToMarkdown(bytes, embedImages?)` | GitHub flavoured Markdown. Pictures become `![image]()` placeholders unless `embedImages` is `true` |
+| `hwpToText(bytes)` | Plain text: one line per paragraph, table rows as tab separated lines |
+
+All three throw if the file is not a valid HWP 5.0 document or is password
+protected.
+
+### Markdown and text output
+
+Made for search indexes, embeddings and LLM prompts:
+
+- Outline paragraphs become `#` headings, bullets become `-` lists, and the
+  document's own numbering (`1.`, `가.`, `①`) is kept as written.
+- Bold, italic, strikethrough and hyperlinks are kept in Markdown.
+- Data tables become Markdown tables (tab separated rows in text). Merged
+  cells keep their content in the first cell, and fully empty spacer
+  rows and columns are dropped. One-row and one-column tables, which Korean
+  forms use as boxes and banners, become ordinary paragraphs.
+- Footnotes and endnotes appear as `[^1]` references with their text at the
+  end of the section (`[1]` in text).
+- Headers and footers are left out, since they repeat on every page.
+- Symbol font characters (Wingdings arrows, check marks) are mapped to
+  standard Unicode so they don't vanish.
 
 ### Browser
 
 ```js
-import init, { hwpToHtml } from 'hwp-parser/web';
+import init, { hwpToHtml, hwpToMarkdown, hwpToText } from 'hwp-parser/web';
 
 await init();   // loads hwp_parser_bg.wasm once
 
@@ -74,19 +106,27 @@ Works with Vite, webpack 5 and other bundlers that understand
 
 ```toml
 [dependencies]
-hwp-parser = "0.1"
+hwp-parser = "0.2"
 ```
 
 ```rust
 let bytes = std::fs::read("input.hwp")?;
 let html = hwp_parser::hwp_to_html(&bytes)?;
+let md = hwp_parser::hwp_to_markdown(&bytes, Default::default())?;
+let text = hwp_parser::hwp_to_text(&bytes)?;
+
+// Or parse once and walk the document model yourself:
+let doc = hwp_parser::parse(&bytes)?;
 ```
 
 ### Command line
 
 ```sh
 cargo install hwp-parser
-hwp2html input.hwp output.html
+hwp2html input.hwp output.html      # format from the extension
+hwp2html input.hwp notes.md         # Markdown
+hwp2html input.hwp --format txt     # plain text to stdout
+hwp2html input.hwp out.md --embed-images
 ```
 
 ## What it handles

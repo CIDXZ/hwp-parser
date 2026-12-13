@@ -127,13 +127,13 @@ fn render_content_list_ctx(
 }
 
 /// Tracks numbering counters for outline/numbered paragraphs.
-struct NumberingState {
+pub(crate) struct NumberingState {
     /// counters[numbering_id][level] = current count
     counters: std::collections::HashMap<u16, [u32; 10]>,
 }
 
 impl NumberingState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             counters: std::collections::HashMap::new(),
         }
@@ -675,6 +675,13 @@ fn render_paragraph(html: &mut String, para: &Paragraph, doc: &HwpDocument, num_
     }
 }
 
+/// End of hyperlink `i`: its field end if known, else the next link's start,
+/// else the end of the paragraph.
+pub(crate) fn hyperlink_end(hyperlinks: &[Hyperlink], i: usize, len: usize) -> usize {
+    let fallback = if i + 1 < hyperlinks.len() { hyperlinks[i + 1].char_pos } else { len };
+    hyperlinks[i].end_pos.unwrap_or(fallback).min(len)
+}
+
 /// Render text with hyperlinks applied (for simple single-run paragraphs).
 fn render_text_with_hyperlinks(text: &str, hyperlinks: &[Hyperlink]) -> String {
     if hyperlinks.is_empty() {
@@ -686,13 +693,8 @@ fn render_text_with_hyperlinks(text: &str, hyperlinks: &[Hyperlink]) -> String {
     let mut pos = 0;
 
     for (i, link) in hyperlinks.iter().enumerate() {
-        let link_start = link.char_pos.min(chars.len());
-        // Link text extends to next hyperlink's position or end of text
-        let link_end = if i + 1 < hyperlinks.len() {
-            hyperlinks[i + 1].char_pos.min(chars.len())
-        } else {
-            chars.len()
-        };
+        let link_start = link.char_pos.min(chars.len()).max(pos);
+        let link_end = hyperlink_end(hyperlinks, i, chars.len()).max(link_start);
 
         // Text before link
         if pos < link_start {
@@ -722,7 +724,7 @@ fn render_text_with_hyperlinks(text: &str, hyperlinks: &[Hyperlink]) -> String {
     result
 }
 
-fn get_numbering_prefix(ps: &ParaShape, doc_info: &DocInfo, num_state: &mut NumberingState) -> String {
+pub(crate) fn get_numbering_prefix(ps: &ParaShape, doc_info: &DocInfo, num_state: &mut NumberingState) -> String {
     match ps.head_type {
         1 | 2 => {
             // Outline or numbering
@@ -856,12 +858,7 @@ fn render_text_with_runs(html: &mut String, text: &str, runs: &[TextRun], hyperl
     // Build a set of hyperlink ranges for quick lookup
     let link_ranges: Vec<(usize, usize, &str)> = hyperlinks.iter().enumerate().map(|(i, link)| {
         let start = link.char_pos.min(chars.len());
-        let end = if i + 1 < hyperlinks.len() {
-            hyperlinks[i + 1].char_pos.min(chars.len())
-        } else {
-            chars.len()
-        };
-        (start, end, link.url.as_str())
+        (start, hyperlink_end(hyperlinks, i, chars.len()), link.url.as_str())
     }).collect();
 
     for (i, run) in runs.iter().enumerate() {
