@@ -728,9 +728,12 @@ pub(crate) fn get_numbering_prefix(ps: &ParaShape, doc_info: &DocInfo, num_state
     match ps.head_type {
         1 | 2 => {
             // Outline or numbering
-            let num_id = ps.numbering_id;
+            // Numbering ids in the file are 1-based. Outline paragraphs use the
+            // section's outline numbering, which is the first numbering in
+            // practice, so their own id (usually 0) is ignored.
+            let num_id = if ps.head_type == 1 { 1 } else { ps.numbering_id };
             let level = ps.head_level as usize;
-            let numbering = doc_info.numberings.get(num_id as usize);
+            let numbering = doc_info.numberings.get((num_id as usize).wrapping_sub(1));
 
             let count = num_state.advance(num_id, level);
 
@@ -785,8 +788,8 @@ pub(crate) fn get_numbering_prefix(ps: &ParaShape, doc_info: &DocInfo, num_state
         }
         3 => {
             // Bullet
-            let bullet_id = ps.numbering_id;
-            if let Some(bullet) = doc_info.bullets.get(bullet_id as usize) {
+            let bullet_id = ps.numbering_id as usize;
+            if let Some(bullet) = doc_info.bullets.get(bullet_id.wrapping_sub(1)) {
                 format!("{} ", bullet.bullet_char)
             } else {
                 "- ".to_string()
@@ -1101,17 +1104,9 @@ fn render_table(html: &mut String, table: &Table, doc: &HwpDocument, num_state: 
     }
 
     for row in 0..rows {
-        // Apply row height from TABLE record as min-height
-        if let Some(&rh) = table.row_heights.get(row) {
-            if rh > 0 {
-                let rh_pt = rh as f64 / 100.0;
-                let _ = write!(html, "<tr style=\"min-height:{:.1}pt;height:{:.1}pt;\">\n", rh_pt, rh_pt);
-            } else {
-                html.push_str("<tr>\n");
-            }
-        } else {
-            html.push_str("<tr>\n");
-        }
+        // Row heights come from the cells themselves; the TABLE record's
+        // per-row values are cell counts, so they are not used here.
+        html.push_str("<tr>\n");
 
         for cell in &sorted_cells {
             if cell.row as usize != row {

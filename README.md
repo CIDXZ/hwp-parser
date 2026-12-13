@@ -1,11 +1,11 @@
 # hwp-parser
 
-Convert HWP 5.0 documents (Hangul Word Processor, 한글) to HTML, Markdown or
-plain text. Written in Rust, compiled to a 230 KB WebAssembly module, runs in
-Node and the browser.
+Convert Hangul Word Processor (한글) documents, both `.hwp` (HWP 5.0) and
+`.hwpx` (OWPML), to HTML, Markdown or plain text. Written in Rust, compiled to
+a 370 KB WebAssembly module (150 KB gzipped), runs in Node and the browser.
 
-한글(HWP 5.0) 문서를 HTML, 마크다운, 텍스트로 변환하는 가벼운 Rust/WebAssembly
-라이브러리입니다.
+한글 문서(.hwp, .hwpx)를 HTML, 마크다운, 텍스트로 변환하는 가벼운
+Rust/WebAssembly 라이브러리입니다.
 
 ```js
 import { hwpToHtml, hwpToMarkdown, hwpToText } from 'hwp-parser';
@@ -20,7 +20,7 @@ const text = hwpToText(file);      // plain text for search and embeddings
 ## Why this one
 
 Most HWP libraries are either full document viewers or unmaintained. This
-one does a single job: take an `.hwp` file and give back its content, as
+one does a single job: take an `.hwp` or `.hwpx` file and give back its content, as
 clean HTML with the formatting intact, as Markdown, or as plain text. That
 makes it a good fit for servers, search indexing, RAG pipelines and LLMs,
 email previews, or anywhere you want the content of a Korean government form
@@ -30,8 +30,8 @@ without shipping an office suite.
 |--------------------|------------------|---------------------------|---------------|
 | What it is         | HWP converter    | Full viewer and editor    | Viewer        |
 | Output             | HTML, Markdown, text | SVG pages, page HTML  | Canvas        |
-| WASM size          | 231 KB           | 29 MB                     | (pure JS)     |
-| HWPX               | Not yet          | Yes                       | No            |
+| WASM size          | 370 KB           | 29 MB                     | (pure JS)     |
+| HWPX               | Yes              | Yes                       | No            |
 | Last npm release   | 2026             | Dec 2026                  | 2020          |
 | License            | MPL-2.0          | MIT                       | Apache-2.0    |
 
@@ -42,7 +42,16 @@ this.
 Speed: the bundled test documents convert in under a millisecond each. A set
 of 18 real Korean government and R&D forms (231 pages with tables, images,
 footnotes and multiple sections) converts in about 0.3 s to HTML and 0.2 s to
-Markdown or text, in total, in Node.
+Markdown or text, in total, in Node. On 12 HWPX files, HTML conversion took
+0.46 s in total against 4.5 s for rhwp's page HTML, with 99.3 to 100% of the
+same characters in the output.
+
+### HWP and HWPX
+
+The format is detected from the file's first bytes, not its extension, so a
+`.hwpx` that is really an HWP 5.0 file (which happens) still works. Both
+formats go through the same document model and renderers: the same document
+saved as `.hwp` and as `.hwpx` gives the same HTML, Markdown and text.
 
 ## Install
 
@@ -66,8 +75,8 @@ writeFileSync('output.html', html);
 | `hwpToMarkdown(bytes, embedImages?)` | GitHub flavoured Markdown. Pictures become `![image]()` placeholders unless `embedImages` is `true` |
 | `hwpToText(bytes)` | Plain text: one line per paragraph, table rows as tab separated lines |
 
-All three throw if the file is not a valid HWP 5.0 document or is password
-protected.
+All three accept `.hwp` and `.hwpx` bytes, and throw if the file is neither
+or is password protected.
 
 ### Markdown and text output
 
@@ -106,7 +115,7 @@ Works with Vite, webpack 5 and other bundlers that understand
 
 ```toml
 [dependencies]
-hwp-parser = "0.2"
+hwp-parser = "0.3"
 ```
 
 ```rust
@@ -126,6 +135,7 @@ cargo install hwp-parser
 hwp2html input.hwp output.html      # format from the extension
 hwp2html input.hwp notes.md         # Markdown
 hwp2html input.hwp --format txt     # plain text to stdout
+hwp2html form.hwpx form.md          # .hwpx works the same way
 hwp2html input.hwp out.md --embed-images
 ```
 
@@ -136,8 +146,8 @@ hwp2html input.hwp out.md --embed-images
   character width (장평), emphasis dots
 - **Paragraphs:** six alignment modes, margins, hanging indents, line spacing,
   tab stops, borders and backgrounds, 14 numbering formats, bullets
-- **Tables:** merged cells, per-cell borders and fills, row heights,
-  vertical alignment, nested tables
+- **Tables:** merged cells, per-cell borders and fills, vertical alignment,
+  nested tables
 - **Borders and fills:** 18 line styles, gradients (linear, radial, conic,
   square), image fills
 - **Objects:** pictures (embedded as base64), text boxes, equations (as
@@ -145,8 +155,8 @@ hwp2html input.hwp out.md --embed-images
 - **Layout:** page size and margins, headers and footers, footnotes and
   endnotes, columns, page breaks, hyperlinks, 덧말
 
-Not supported yet: HWPX (`.hwpx`), password protected files, charts, OLE
-objects, form controls, track changes and memos. See [TODO.md](TODO.md).
+Not supported yet: password protected files, charts, OLE objects, form
+controls, track changes and memos. See [TODO.md](TODO.md).
 
 ## Spec errata
 
@@ -169,6 +179,6 @@ commercial or not. If you modify the parser's own files and distribute the
 result, you have to publish those changes under MPL-2.0 too. The project name
 is covered separately in [TRADEMARKS.md](TRADEMARKS.md).
 
-본 제품은 한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서를 참고하여
-개발하였습니다. "HWP" and "한글" are trademarks of Hancom Inc. This project
+본 제품은 한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서와 개방형 워드프로세서
+마크업 언어(OWPML) 문서를 참고하여 개발하였습니다. "HWP" and "한글" are trademarks of Hancom Inc. This project
 is not affiliated with Hancom.

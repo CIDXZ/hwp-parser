@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// Golden snapshot tests for the HTML renderer.
+// Golden snapshot tests for the HTML, text and Markdown renderers.
 //
 //   npm run build:node        build dist/node first
 //   node scripts/snapshots.cjs           compare every sample against snapshots/
@@ -17,7 +17,7 @@ const snapshotsDir = path.join(__dirname, '..', 'snapshots');
 const update = process.argv.includes('--update');
 
 fs.mkdirSync(snapshotsDir, { recursive: true });
-const files = fs.readdirSync(samplesDir).filter((f) => f.endsWith('.hwp')).sort();
+const files = fs.readdirSync(samplesDir).filter((f) => /\.hwpx?$/.test(f)).sort();
 
 const formats = [
   ['html', (b) => hwpToHtml(b), (o) => o.includes('<html') && o.length >= 100],
@@ -31,7 +31,8 @@ for (const f of files) {
   const bytes = new Uint8Array(fs.readFileSync(path.join(samplesDir, f)));
   for (const [ext, convert, looksOk] of formats) {
     checked++;
-    const snap = path.join(snapshotsDir, f.replace(/\.hwp$/, '.' + ext));
+    // foo.hwp -> foo.md, foo.hwpx -> foo.hwpx.md (so a .hwp and .hwpx pair never collide)
+    const snap = path.join(snapshotsDir, f.endsWith('.hwpx') ? `${f}.${ext}` : f.replace(/\.hwp$/, '.' + ext));
     const label = `${f} (${ext})`;
     let out;
     try {

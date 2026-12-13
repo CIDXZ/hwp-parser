@@ -11,11 +11,19 @@ pub struct HwpOleReader {
     pub file_header: Vec<u8>,
     pub doc_info: Vec<u8>,
     pub body_sections: Vec<Vec<u8>>,
-    pub bin_data: Vec<(String, Vec<u8>)>, // (stream name, raw data) from BinData storage
+    pub bin_data: Vec<(String, Vec<u8>)>, // (stream name, raw data) from BinData storage, sorted by name
     pub is_compressed: bool,
 }
 
 impl HwpOleReader {
+    /// Raw data of the BinData stream with this storage id (BIN0001 = 1).
+    pub fn bin_stream(&self, storage_id: u16) -> Option<&[u8]> {
+        self.bin_data
+            .iter()
+            .find(|(name, _)| name.get(3..7).and_then(|h| u16::from_str_radix(h, 16).ok()) == Some(storage_id))
+            .map(|(_, d)| d.as_slice())
+    }
+
     /// Open an HWP file from a filesystem path (CLI usage).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, Box<dyn std::error::Error>> {
@@ -76,25 +84,19 @@ impl HwpOleReader {
             }
         }
 
-        // Read BinData streams (images, OLE objects)
+        // Read BinData streams (images, OLE objects). Streams are named
+        // BIN + 4 hex digits + any extension (BIN0003.WMF), so list the
+        // storage instead of guessing names.
+        let mut names: Vec<String> = match cfb.read_storage("/BinData") {
+            Ok(entries) => entries.filter(|e| e.is_stream()).map(|e| e.name().to_string()).collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort_unstable();
         let mut bin_data = Vec::new();
-        let mut bin_idx = 1;
-        loop {
-            let base = format!("/BinData/BIN{:04}", bin_idx);
-            let mut found = false;
-            for ext in &["", ".bmp", ".png", ".jpg", ".jpeg", ".gif", ".tmp", ".ole"] {
-                let path = format!("{}{}", base, ext);
-                if let Ok(raw) = Self::read_stream(&mut cfb, &path) {
-                    let stream_name = format!("BIN{:04}{}", bin_idx, ext);
-                    bin_data.push((stream_name, raw));
-                    found = true;
-                    break;
-                }
+        for name in names {
+            if let Ok(raw) = Self::read_stream(&mut cfb, &format!("/BinData/{}", name)) {
+                bin_data.push((name, raw));
             }
-            if !found {
-                break;
-            }
-            bin_idx += 1;
         }
 
         Ok(HwpOleReader {

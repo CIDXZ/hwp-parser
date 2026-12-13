@@ -1,6 +1,7 @@
 # HWP Parser TODO
 
 ## Completed
+- HWPX (.hwpx / OWPML) input, mapped onto the same model (0.3.0)
 - Markdown and plain text output (0.2.0)
 - OLE compound file parsing, zlib decompression
 - FileHeader (signature, version, flags)
@@ -22,7 +23,7 @@
 - CharShape emphasis dots: bit 22 in attrs, rendered as CSS `text-emphasis: dot`
 - Cell-width margin clamping: paragraphs inside table cells have margins scaled proportionally when total exceeds 75% of cell width
 
-- Table row heights: parsed from TABLE record offset 18 as UINT16[rows], applied as min-height/height on `<tr>`
+- Table "Row Size" (TABLE offset 18) turned out to be cells per row, not heights; no longer rendered (0.3.0)
 - Style definitions: HWPTAG_STYLE parsed (name, en_name, type, next_style_id, para_shape_id, char_shape_id) — not used for rendering since paragraphs reference shapes directly
 - Page number position (`pgnp`): parsed and ignored, since continuous HTML has no pages (0.1.1 fixed a stray "#" it used to insert)
 - Vector drawing rendering: line/rect/ellipse/arc/polygon/curve returned as Drawing items, rendered as inline SVG with basic shape outlines

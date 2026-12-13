@@ -2,3 +2,4 @@
 *.hwp binary
 *.wasm binary
 snapshots/*.html text eol=lf
+*.hwpx binary

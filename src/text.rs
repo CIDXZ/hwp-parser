@@ -112,7 +112,15 @@ impl<'a> Renderer<'a> {
     }
 
     fn note_line(&mut self, label: &str, content: &[ContentItem]) -> String {
-        let body = self.items(content, true).join(" ");
+        // Hancom starts each note body with an auto number showing the note's
+        // own number. The label already says it, so drop that one.
+        let mut content = content.to_vec();
+        if let Some(ContentItem::Paragraph(p)) = content.first_mut() {
+            if p.auto_numbers.first().is_some_and(|a| a.char_pos == 0) {
+                p.auto_numbers.remove(0);
+            }
+        }
+        let body = self.items(&content, true).join(" ");
         if self.md() {
             format!("[^{}]: {}", label, body.trim())
         } else {

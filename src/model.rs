@@ -107,7 +107,7 @@ pub struct ParaShape {
     pub line_spacing: i32,
     pub head_type: u8,    // 0=none, 1=outline, 2=numbering, 3=bullet
     pub head_level: u8,   // 0-based level (0=level1, 6=level7)
-    pub numbering_id: u16, // reference to Numbering or Bullet (1-based in file, 0-based in our vec)
+    pub numbering_id: u16, // 1-based reference to Numbering or Bullet (vec index is id - 1)
     pub tab_def_id: u16,  // reference to TabDef (0-based)
     pub border_fill_id: u16, // reference to BorderFill (1-based)
     pub border_spacing: [i16; 4], // left, right, top, bottom in HWPUNIT
@@ -354,7 +354,7 @@ pub struct Table {
     pub cells: Vec<Cell>,
     pub border_fill_id: u16,
     pub default_margins: [u16; 4], // left, right, top, bottom from TABLE record (Table 77)
-    pub row_heights: Vec<u16>,     // per-row heights in HWPUNIT (Table 75, offset 18)
+    pub row_heights: Vec<u16>,     // cells per row (Table 75 "Row Size", offset 18); not a height
 }
 
 #[derive(Debug, Clone)]

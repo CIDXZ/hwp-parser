@@ -86,16 +86,50 @@ UINT32 (4 bytes) - properties
 Total: 6 bytes
 ```
 
-**Actual format:** There are 2 additional bytes (possibly a UINT16 field),
-making the total 8 bytes. Cell properties (Table 80) follow at offset 8,
-not offset 6.
+**Actual format:** The paragraph count takes 4 bytes, not 2, so the
+properties sit at offset 4 and the header is 8 bytes:
+
+```
+UINT32 (4 bytes) - paragraph count     (offset 0)
+UINT32 (4 bytes) - properties          (offset 4)
+Total: 8 bytes
+```
+
+Cell properties (Table 80) follow at offset 8, not offset 6.
 
 **How we found it:** Reading cell column/row addresses at offset 6 gave
 garbage values. Hex dump showed the cell property data starts at offset 8.
-Shifting all cell property reads by +2 fixed everything.
+Later, comparing documents saved both as .hwp and .hwpx showed that the
+properties word is at offset 4: cells that HWPX marks `vertAlign="CENTER"`
+have `20 00 00 00` there (bit 5 set), while reading at offset 2, as the
+spec's layout implies, gives 0 and loses the vertical alignment.
 
-**Unknown:** What the extra 2 bytes at offset 6-7 represent. They may be
-a version-specific addition or a field the spec omits.
+---
+
+## 4. TABLE "Row Size" is a cell count, not a height (Table 74)
+
+**Spec says:** `UINT16 array[NRows]` at offset 18, named Row Size.
+
+**Actual meaning:** The number of cells in each row. A 4 column row with no
+merges stores 4, which is nonsense as a height in HWPUNIT. HWPX stores the
+same table with explicit `hp:cellSz` heights per cell and nothing per row.
+Use the cell heights if you need row heights.
+
+---
+
+## 5. Equations are their own control, not a 'gso '
+
+Equations use the control id `eqed`, with the same common object header as
+`gso ` and an `HWPTAG_EQEDIT` child record holding the script. A parser that
+only looks for EQEDIT under `gso ` controls finds no equations at all.
+
+---
+
+## 6. BinData stream names are hex and keep the original extension
+
+Streams in the BinData storage are named `BIN` + 4 **hex** digits + the
+original extension, which can be anything and any case (`BIN0003.WMF`,
+`BIN000A.png`). List the storage instead of guessing names.
 
 ---
 

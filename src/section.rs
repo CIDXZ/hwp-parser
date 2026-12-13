@@ -188,7 +188,10 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
 
                 // Check if this is a table control: 'tbl ' = 0x7462_6C20
                 let is_table = ctrl_id == make_4chid(b't', b'b', b'l', b' ');
-                let is_gso = ctrl_id == make_4chid(b'g', b's', b'o', b' ');
+                // Equations ('eqed') share the common object header with
+                // 'gso ' and keep their script in an EQEDIT child record.
+                let is_gso = ctrl_id == make_4chid(b'g', b's', b'o', b' ')
+                    || ctrl_id == make_4chid(b'e', b'q', b'e', b'd');
 
                 if is_table {
                     if let Some(t) = parse_table_control(ctx, child_level) {
@@ -381,7 +384,8 @@ fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table>
                         u16::from_le_bytes([rec.data[14], rec.data[15]]),
                         u16::from_le_bytes([rec.data[16], rec.data[17]]),
                     ];
-                    // Row heights: UINT16[rows] at offset 18
+                    // Row Size: UINT16[rows] at offset 18. Despite the name this
+                    // is the number of cells in each row, not a height.
                     let mut row_heights = Vec::with_capacity(rows as usize);
                     for r in 0..rows as usize {
                         let off = 18 + r * 2;
@@ -401,12 +405,13 @@ fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table>
             }
             HWPTAG_LIST_HEADER if rec.level == table_level => {
                 let rec = ctx.advance().unwrap();
-                // LIST_HEADER: spec says 6 bytes (Table 65) but actual data has 8 bytes
-                // (2 extra undocumented bytes at offset 6-7, always 0x0000).
-                // Properties UINT32 at offset 2: bits 5-6 = vertical alignment (0=top,1=center,2=bottom)
-                // Cell properties (Table 80) start at offset 8.
-                let vert_align = if rec.data.len() >= 6 {
-                    let props = u32::from_le_bytes([rec.data[2], rec.data[3], rec.data[4], rec.data[5]]);
+                // LIST_HEADER: the spec (Table 65) gives a 2-byte paragraph count
+                // followed by UINT32 properties, but real files store the count in
+                // 4 bytes, so the properties sit at offset 4 (checked against the
+                // same documents saved as HWPX). Bits 5-6 = vertical alignment
+                // (0=top, 1=center, 2=bottom). Cell properties (Table 80) start at 8.
+                let vert_align = if rec.data.len() >= 8 {
+                    let props = u32::from_le_bytes([rec.data[4], rec.data[5], rec.data[6], rec.data[7]]);
                     ((props >> 5) & 0x03) as u8
                 } else { 0 };
                 if rec.data.len() >= 34 {
@@ -546,7 +551,7 @@ fn parse_gso_control(ctx: &mut ParseContext, ctrl_level: u16, width: u32, height
                             }
                         }
                     }
-                    equation_script = script;
+                    equation_script = script.trim_end().to_string();
                 }
             }
             HWPTAG_SHAPE_COMPONENT_OLE
@@ -707,7 +712,7 @@ fn skip_children(ctx: &mut ParseContext, parent_level: u16) {
 
 /// Extract URL from HWP hyperlink command string.
 /// Format: "url;anchor;target;tooltip;" with HWP escaping (\\: for :)
-fn extract_hyperlink_url(cmd: &str) -> String {
+pub(crate) fn extract_hyperlink_url(cmd: &str) -> String {
     let url = cmd.split(';').next().unwrap_or("");
     // Unescape HWP URL encoding: \\: → :
     url.replace("\\\\:", ":").replace("\\:", ":")

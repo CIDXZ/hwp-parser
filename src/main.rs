@@ -6,9 +6,9 @@
 
 use std::io::Write;
 
-const USAGE: &str = "Usage: hwp2html <input.hwp> [output] [--format html|md|txt] [--embed-images]
+const USAGE: &str = "Usage: hwp2html <input.hwp|input.hwpx> [output] [--format html|md|txt] [--embed-images]
 
-Converts an HWP 5.0 document to HTML, Markdown or plain text.
+Converts an HWP (.hwp) or HWPX (.hwpx) document to HTML, Markdown or plain text.
 The format comes from --format, or else from the output file's extension
 (.md, .txt, anything else is HTML). With no output file, writes to stdout.";
 

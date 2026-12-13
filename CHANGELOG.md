@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0
+
+New:
+
+- HWPX (`.hwpx`, OWPML) support in every function: `hwpToHtml`,
+  `hwpToMarkdown`, `hwpToText`, `parse` and the CLI. The format is detected
+  from the file's first bytes, so mislabelled files work too. HWPX is mapped
+  onto the same document model as HWP, so the same document saved in both
+  formats converts to the same output.
+- Four HWPX sample documents and their snapshots.
+
+Fixed (HWP 5.0):
+
+- Table cells lost their vertical alignment. The LIST_HEADER properties word
+  is at offset 4, not 2.
+- Equations were never extracted. They are `eqed` controls, not `gso `.
+- Pictures stopped at the first BinData stream with an extension outside a
+  fixed list (WMF, for example), so later pictures came out empty. BinData
+  streams are now listed instead of guessed.
+- Numbered and bulleted paragraphs used the wrong numbering or bullet
+  definition (ids are 1-based). Checkbox bullets now show as ☐ instead of a
+  plain dash in HTML.
+- Table rows got a meaningless `min-height` from the TABLE record's Row Size
+  values, which are cell counts.
+- Markdown and text footnotes no longer repeat the note number at the start
+  of the note text.
+- Trailing whitespace is trimmed from equation scripts.
+
 ## 0.2.0
 
 New:
