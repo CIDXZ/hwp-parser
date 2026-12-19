@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.2
+
+Security. Update if you show converted documents from people you don't trust:
+
+- A crafted font name could close the `<style>` element in the HTML output and
+  add its own markup, scripts included. Font names are now escaped.
+- Links with a scheme other than `http`, `https`, `mailto`, `tel` or `ftp`
+  (`javascript:`, `data:`, `file:`) are no longer written to HTML or Markdown.
+  Their text is kept. Links without a scheme still work.
+- A line break in an equation could end its code span in Markdown and let the
+  rest through as raw HTML.
+
+All earlier versions are affected. Output for ordinary documents is unchanged.
+
 ## 0.3.1
 
 New:

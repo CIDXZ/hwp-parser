@@ -11,6 +11,7 @@ pub mod hwpx;
 pub mod model;
 pub mod ole;
 pub mod record;
+mod sanitize;
 pub mod section;
 pub mod text;
 pub mod xml;

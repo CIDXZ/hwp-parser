@@ -110,9 +110,13 @@ await init();   // loads hwp_parser_bg.wasm once
 
 input.addEventListener('change', async () => {
   const bytes = new Uint8Array(await input.files[0].arrayBuffer());
-  preview.srcdoc = hwpToHtml(bytes);
+  preview.srcdoc = hwpToHtml(bytes);   // <iframe id="preview" sandbox></iframe>
 });
 ```
+
+Text, font names and links from the document are escaped or filtered, and the
+output never contains scripts. For files from people you don't trust, keep the
+`sandbox` attribute on the iframe as a second layer.
 
 Works with Vite, webpack 5 and other bundlers that understand
 `new URL('…', import.meta.url)`.

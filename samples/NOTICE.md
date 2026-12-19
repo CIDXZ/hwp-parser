@@ -33,6 +33,10 @@ as test input, under its MIT License:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+`untrusted-strings.hwpx` is `outline_navigation_panel_demo.hwpx` from the same
+source, modified: its font names, numbering, text, links and an equation try to
+add markup to the output. The snapshots prove that they can't.
+
 The parser itself is licensed under MPL-2.0 (see `../LICENSE`).
 
 If you want to contribute a sample, it must be a document you made yourself,

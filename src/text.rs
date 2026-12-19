@@ -13,6 +13,7 @@
 
 use crate::html::{get_numbering_prefix, hyperlink_end, NumberingState};
 use crate::model::*;
+use crate::sanitize::safe_url;
 use base64::Engine as _;
 use std::collections::BTreeMap;
 
@@ -150,7 +151,7 @@ impl<'a> Renderer<'a> {
                 ContentItem::Equation(eq) => {
                     let s = eq.script.trim();
                     if !s.is_empty() {
-                        blocks.push(if self.md() { format!("`{}`", s.replace('`', "'")) } else { s.to_string() });
+                        blocks.push(if self.md() { md_code(s) } else { s.to_string() });
                     }
                 }
                 ContentItem::Drawing(_) => {}
@@ -316,7 +317,11 @@ impl<'a> Renderer<'a> {
             }
             match link {
                 Some(k) if !inner.trim().is_empty() => {
-                    let url = para.hyperlinks[k].url.replace(' ', "%20").replace(')', "%29");
+                    let Some(url) = safe_url(&para.hyperlinks[k].url) else {
+                        out.push_str(&inner);
+                        continue;
+                    };
+                    let url = url.replace(' ', "%20").replace(')', "%29").replace('<', "%3C").replace('>', "%3E");
                     let (lead, core, trail) = split_ws(&inner);
                     out.push_str(lead);
                     out.push_str(&format!("[{}]({})", core, url));
@@ -483,6 +488,12 @@ fn split_ws(s: &str) -> (&str, &str, &str) {
     (&s[..core_start], &s[core_start..core_end], &s[core_end..])
 }
 
+/// An equation script as inline code. A blank line would end the code span and
+/// let the rest through as raw HTML, so line breaks become spaces.
+fn md_code(s: &str) -> String {
+    format!("`{}`", s.replace('`', "'").replace(['\n', '\r'], " "))
+}
+
 fn escape_md_char(c: char) -> String {
     match c {
         '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '|' | '~' => format!("\\{}", c),
@@ -608,6 +619,12 @@ mod tests {
         assert_eq!(drop_dangling_break("가\\\n\\\n나\\"), "가\\\n나");
         assert_eq!(drop_dangling_break("가\\\n- 나"), "가\n- 나");
         assert_eq!(drop_dangling_break("경로 \\\\"), "경로 \\\\");
+    }
+
+    #[test]
+    fn equations_stay_inside_the_code_span() {
+        assert_eq!(md_code("a over b"), "`a over b`");
+        assert_eq!(md_code("a`\n\n<b>"), "`a'  <b>`");
     }
 
     #[test]

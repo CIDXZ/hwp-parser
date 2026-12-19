@@ -1,6 +1,6 @@
 {
   "name": "hwp-parser",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Lightweight HWP and HWPX (Hangul Word Processor, 한글) to HTML, Markdown and text converter. 170 KB gzipped WebAssembly for the browser, Node and Cloudflare Workers.",
   "license": "MPL-2.0",
   "author": "Boddeti Rahul Naidu",

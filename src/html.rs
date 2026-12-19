@@ -7,6 +7,7 @@
 /// Render HwpDocument to HTML
 
 use crate::model::*;
+use crate::sanitize::{escape_css, safe_url};
 use crate::text::map_symbol_pua;
 use base64::Engine as _;
 use std::fmt::Write;
@@ -706,12 +707,17 @@ fn render_text_with_hyperlinks(text: &str, hyperlinks: &[Hyperlink]) -> String {
         // Link text
         if link_start < link_end {
             let link_text: String = chars[link_start..link_end].iter().collect();
-            let _ = write!(
-                result,
-                "<a href=\"{}\" target=\"_blank\">{}</a>",
-                escape_html_attr(&link.url),
-                escape_html(&link_text)
-            );
+            match safe_url(&link.url) {
+                Some(url) => {
+                    let _ = write!(
+                        result,
+                        "<a href=\"{}\" target=\"_blank\">{}</a>",
+                        escape_html_attr(&url),
+                        escape_html(&link_text)
+                    );
+                }
+                None => result.push_str(&escape_html(&link_text)),
+            }
         }
         pos = link_end;
     }
@@ -860,9 +866,9 @@ fn render_text_with_runs(html: &mut String, text: &str, runs: &[TextRun], hyperl
     let chars: Vec<char> = text.chars().collect();
 
     // Build a set of hyperlink ranges for quick lookup
-    let link_ranges: Vec<(usize, usize, &str)> = hyperlinks.iter().enumerate().map(|(i, link)| {
+    let link_ranges: Vec<(usize, usize, Option<String>)> = hyperlinks.iter().enumerate().map(|(i, link)| {
         let start = link.char_pos.min(chars.len());
-        (start, hyperlink_end(hyperlinks, i, chars.len()), link.url.as_str())
+        (start, hyperlink_end(hyperlinks, i, chars.len()), safe_url(&link.url))
     }).collect();
 
     for (i, run) in runs.iter().enumerate() {
@@ -885,7 +891,7 @@ fn render_text_with_runs(html: &mut String, text: &str, runs: &[TextRun], hyperl
         }
 
         // Check if this segment falls within a hyperlink range
-        let link_url = link_ranges.iter().find(|(ls, le, _)| start >= *ls && start < *le).map(|(_, _, url)| *url);
+        let link_url = link_ranges.iter().find(|(ls, le, _)| start >= *ls && start < *le).and_then(|(_, _, url)| url.as_deref());
 
         if let Some(url) = link_url {
             let _ = write!(
@@ -1398,8 +1404,4 @@ fn escape_html_attr(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-fn escape_css(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\'', "\\'")
 }
