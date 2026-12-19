@@ -1,6 +1,6 @@
 [package]
 name = "hwp-parser"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "Lightweight HWP and HWPX (Hangul Word Processor) parser: .hwp and .hwpx to HTML, Markdown or text. Small enough for the browser and Cloudflare Workers"
 license = "MPL-2.0"

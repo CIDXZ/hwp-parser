@@ -18,6 +18,7 @@
 ///         PARA_HEADER (level 3) -> cell paragraph (recursive)
 ///           ...
 
+use crate::caption::{place_floating, place_inline, Caption, Side};
 use crate::model::*;
 use crate::record::*;
 
@@ -194,9 +195,8 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
                     || ctrl_id == make_4chid(b'e', b'q', b'e', b'd');
 
                 if is_table {
-                    if let Some(t) = parse_table_control(ctx, child_level) {
-                        embedded.push(ContentItem::Table(t));
-                    }
+                    let (table, caption) = parse_table_control(ctx, child_level);
+                    embedded.extend(place_inline(vec![ContentItem::Table(table)], caption));
                 } else if is_gso {
                     // Table 69: ctrl_id(4)+props(4)+vert_off(4)+horiz_off(4)+width(4)+height(4)+z_order(4)
                     let (gso_w, gso_h, gso_pos) = if ctrl_rec.data.len() >= 28 {
@@ -216,21 +216,13 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
                     } else {
                         (0, 0, GsoPosition::default())
                     };
-                    let gso_results = parse_gso_control(ctx, child_level, gso_w, gso_h, gso_pos);
-                    for gso in gso_results {
-                        let item = match gso {
-                            GsoResult::Picture(pic) => ContentItem::Picture(pic),
-                            GsoResult::TextBox(tb) => ContentItem::TextBox(tb),
-                            GsoResult::Equation(eq) => ContentItem::Equation(eq),
-                            GsoResult::Drawing(d) => ContentItem::Drawing(d),
-                        };
-                        // Per spec: as_char=true → inline in text flow
-                        //           as_char=false → floating, anchored to this paragraph
-                        if gso_pos.as_char {
-                            embedded.push(item);
-                        } else {
-                            para.floating.push(item);
-                        }
+                    let (items, caption) = parse_gso_control(ctx, child_level, gso_w, gso_h, gso_pos);
+                    // Per spec: as_char=true → inline in text flow
+                    //           as_char=false → floating, anchored to this paragraph
+                    if gso_pos.as_char {
+                        embedded.extend(place_inline(items, caption));
+                    } else {
+                        para.floating.extend(place_floating(items, caption, gso_w, gso_h, gso_pos));
                     }
                 } else if ctrl_id == make_4chid(b's', b'e', b'c', b'd') {
                     // Section definition — parse children for PAGE_DEF
@@ -354,11 +346,33 @@ fn parse_paragraph(ctx: &mut ParseContext, base_level: u16) -> (Paragraph, Vec<C
     (para, embedded)
 }
 
+/// Parse the caption of a table or drawing object, starting at its LIST_HEADER.
+/// Table 71/72: after the 8-byte list header come props(4), width(4), gap(2)
+/// and the last text width(4). Props bits 0-1 = side (0=left, 1=right, 2=top,
+/// 3=bottom).
+fn parse_caption(ctx: &mut ParseContext, list_level: u16) -> Caption {
+    let data = ctx.advance().map(|r| r.data.clone()).unwrap_or_default();
+    let byte = |i: usize| data.get(i).copied().unwrap_or(0);
+    let side = match data.get(8).map(|b| b & 0x03) {
+        Some(0) => Side::Left,
+        Some(1) => Side::Right,
+        Some(2) => Side::Top,
+        _ => Side::Bottom,
+    };
+    Caption {
+        side,
+        width: u32::from_le_bytes([byte(12), byte(13), byte(14), byte(15)]),
+        gap: u16::from_le_bytes([byte(16), byte(17)]) as u32,
+        content: parse_paragraph_list(ctx, list_level),
+    }
+}
+
 /// Parse a table control and its cells.
-fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table> {
+fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> (Table, Option<Caption>) {
     let table_level = ctrl_level + 1;
     let mut table_data: Option<(u16, u16, u16, u16, [u16; 4], Vec<u16>)> = None; // rows, cols, spacing, border_fill_id, default_margins, row_heights
     let mut cells: Vec<Cell> = Vec::new();
+    let mut caption = None;
 
     while !ctx.at_end() {
         let rec = match ctx.peek() {
@@ -402,6 +416,10 @@ fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table>
                     };
                     table_data = Some((rows, cols, spacing, bf_id, default_margins, row_heights));
                 }
+            }
+            // Cells come after the TABLE record; a list before it is the caption.
+            HWPTAG_LIST_HEADER if rec.level == table_level && table_data.is_none() => {
+                caption = Some(parse_caption(ctx, table_level));
             }
             HWPTAG_LIST_HEADER if rec.level == table_level => {
                 let rec = ctx.advance().unwrap();
@@ -473,7 +491,7 @@ fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table>
         }
     }
 
-    Some(Table {
+    let table = Table {
         row_count: rows,
         col_count: cols,
         cell_spacing: spacing,
@@ -481,15 +499,23 @@ fn parse_table_control(ctx: &mut ParseContext, ctrl_level: u16) -> Option<Table>
         border_fill_id,
         default_margins,
         row_heights,
-    })
+    };
+    (table, caption)
 }
 
-/// Parse a 'gso ' (generic shape object) control looking for a picture.
+/// Parse a 'gso ' (generic shape object) control: pictures, text boxes,
+/// equations or a drawing placeholder, plus the object's caption.
 /// Structure: SHAPE_COMPONENT (level+1) → SHAPE_COMPONENT_PICTURE (level+2)
-fn parse_gso_control(ctx: &mut ParseContext, ctrl_level: u16, width: u32, height: u32, position: GsoPosition) -> Vec<GsoResult> {
-    let mut results: Vec<GsoResult> = Vec::new();
+fn parse_gso_control(
+    ctx: &mut ParseContext,
+    ctrl_level: u16,
+    width: u32,
+    height: u32,
+    position: GsoPosition,
+) -> (Vec<ContentItem>, Option<Caption>) {
+    let mut results: Vec<ContentItem> = Vec::new();
+    let mut caption = None;
     let mut bin_data_id = 0u16;
-    let mut textbox_content: Option<Vec<ContentItem>> = None;
     let mut equation_script = String::new();
     let mut drawing_type: Option<DrawingType> = None;
 
@@ -508,18 +534,23 @@ fn parse_gso_control(ctx: &mut ParseContext, ctrl_level: u16, width: u32, height
                 // Before consuming a new SHAPE_COMPONENT, flush any pending picture
                 // from the previous child (containers have multiple SHAPE_COMPONENTs)
                 if bin_data_id > 0 {
-                    results.push(GsoResult::Picture(Picture {
+                    results.push(ContentItem::Picture(Picture {
                         bin_data_id, width, height, position,
                     }));
                     bin_data_id = 0;
                 }
                 ctx.advance(); // consume
             }
+            // Right below the control: the caption. Text boxes sit deeper, under
+            // their SHAPE_COMPONENT.
+            HWPTAG_LIST_HEADER if rec.level == ctrl_level + 1 => {
+                caption = Some(parse_caption(ctx, ctrl_level + 1));
+            }
             HWPTAG_LIST_HEADER => {
                 // Text box LIST_HEADER inside a drawing object or container child.
                 // Flush any pending picture first.
                 if bin_data_id > 0 {
-                    results.push(GsoResult::Picture(Picture {
+                    results.push(ContentItem::Picture(Picture {
                         bin_data_id, width, height, position,
                     }));
                     bin_data_id = 0;
@@ -527,7 +558,7 @@ fn parse_gso_control(ctx: &mut ParseContext, ctrl_level: u16, width: u32, height
                 let list_level = rec.level;
                 ctx.advance(); // consume LIST_HEADER
                 let content = parse_paragraph_list(ctx, list_level);
-                textbox_content = Some(content);
+                results.push(ContentItem::TextBox(TextBox { width, height, content, position }));
             }
             HWPTAG_SHAPE_COMPONENT_PICTURE => {
                 let rec = ctx.advance().unwrap();
@@ -592,36 +623,24 @@ fn parse_gso_control(ctx: &mut ParseContext, ctrl_level: u16, width: u32, height
 
     // Flush remaining pending items
     if bin_data_id > 0 {
-        results.push(GsoResult::Picture(Picture {
+        results.push(ContentItem::Picture(Picture {
             bin_data_id, width, height, position,
         }));
     }
     if !equation_script.is_empty() {
-        results.push(GsoResult::Equation(Equation {
+        results.push(ContentItem::Equation(Equation {
             script: equation_script,
             width, height, font_size: 0, color: 0, position,
-        }));
-    }
-    if let Some(content) = textbox_content {
-        results.push(GsoResult::TextBox(TextBox {
-            width, height, content, position,
         }));
     }
     if let Some(shape_type) = drawing_type {
         if results.is_empty() {
             // Only emit a drawing placeholder if no concrete content was found
-            results.push(GsoResult::Drawing(Drawing { shape_type, width, height, position }));
+            results.push(ContentItem::Drawing(Drawing { shape_type, width, height, position }));
         }
     }
 
-    results
-}
-
-enum GsoResult {
-    Picture(Picture),
-    TextBox(TextBox),
-    Equation(Equation),
-    Drawing(Drawing),
+    (results, caption)
 }
 
 /// Parse a control that contains a LIST_HEADER followed by a paragraph list.
@@ -953,5 +972,83 @@ mod tests {
         // U+F0854 / U+F0855 are Hancom's private-use corner brackets.
         let d = decode_hwp_text(&words(&[0xDB82, 0xDC54, 0xAC00, 0xDB82, 0xDC55]));
         assert_eq!(d.text, "「가」");
+    }
+
+    fn rec(tag_id: u16, level: u16, data: Vec<u8>) -> Record {
+        Record { tag_id, level, data }
+    }
+
+    /// PARA_HEADER plus PARA_TEXT at `level`.
+    fn para(level: u16, text: &str) -> Vec<Record> {
+        let mut w: Vec<u16> = text.encode_utf16().collect();
+        w.push(13);
+        let mut head = (w.len() as u32).to_le_bytes().to_vec();
+        head.resize(22, 0);
+        vec![rec(HWPTAG_PARA_HEADER, level, head), rec(HWPTAG_PARA_TEXT, level + 1, words(&w))]
+    }
+
+    fn ctrl(id: &[u8; 4], props: u32) -> Record {
+        let mut d: Vec<u8> = id.iter().rev().copied().collect();
+        d.extend(props.to_le_bytes());
+        d.resize(46, 0);
+        rec(HWPTAG_CTRL_HEADER, 1, d)
+    }
+
+    fn caption_list(level: u16, side: u8) -> Record {
+        let mut d = vec![1, 0, 0, 0, 0, 0, 0, 0, side];
+        d.resize(22, 0);
+        rec(HWPTAG_LIST_HEADER, level, d)
+    }
+
+    fn text_of(items: &[ContentItem]) -> Vec<String> {
+        items
+            .iter()
+            .flat_map(|i| match i {
+                ContentItem::Paragraph(p) => {
+                    let mut v = vec![p.text.trim().to_string()];
+                    v.extend(text_of(&p.floating));
+                    v
+                }
+                ContentItem::TextBox(t) => text_of(&t.content),
+                ContentItem::Table(t) => vec![format!("table of {}", t.cells.len())],
+                _ => vec!["object".to_string()],
+            })
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn table_captions_keep_their_side() {
+        for (side, expected) in [(2, ["단위: 명", "table of 1"]), (3, ["table of 1", "단위: 명"])] {
+            let mut r = para(0, "");
+            r.push(ctrl(b"tbl ", 1));
+            r.push(caption_list(2, side));
+            r.extend(para(2, "단위: 명"));
+            let mut table = vec![0u8; 22];
+            (table[4], table[6], table[18]) = (1, 1, 1);
+            r.push(rec(HWPTAG_TABLE, 2, table));
+            let mut cell = vec![0u8; 34];
+            (cell[12], cell[14]) = (1, 1);
+            r.push(rec(HWPTAG_LIST_HEADER, 2, cell));
+            r.extend(para(2, "값"));
+            assert_eq!(text_of(&parse_section(&r).content), expected);
+        }
+    }
+
+    #[test]
+    fn captions_and_grouped_text_boxes_are_all_kept() {
+        for as_char in [0, 1] {
+            let mut r = para(0, "");
+            r.push(ctrl(b"gso ", as_char));
+            r.push(caption_list(2, 3));
+            r.extend(para(2, "그림 1"));
+            r.push(rec(HWPTAG_SHAPE_COMPONENT, 2, vec![])); // the group
+            for t in ["하나", "둘"] {
+                r.push(rec(HWPTAG_SHAPE_COMPONENT, 3, vec![]));
+                r.push(rec(HWPTAG_LIST_HEADER, 4, vec![0; 8]));
+                r.extend(para(4, t));
+            }
+            assert_eq!(text_of(&parse_section(&r).content), ["하나", "둘", "그림 1"]);
+        }
     }
 }

@@ -95,6 +95,10 @@ Made for search indexes, embeddings and LLM prompts:
   cells keep their content in the first cell, and fully empty spacer
   rows and columns are dropped. One-row and one-column tables, which Korean
   forms use as boxes and banners, become ordinary paragraphs.
+- A table inside a table cell becomes an inline HTML `<table>` in that cell,
+  since Markdown has no syntax for it.
+- Captions stay next to their table, picture or shape, on the side the document
+  puts them.
 - Footnotes and endnotes appear as `[^1]` references with their text at the
   end of the section (`[1]` in text).
 - Headers and footers are left out, since they repeat on every page.
@@ -195,7 +199,7 @@ hwp2html input.hwp out.md --embed-images
 - **Paragraphs:** six alignment modes, margins, hanging indents, line spacing,
   tab stops, borders and backgrounds, 14 numbering formats, bullets
 - **Tables:** merged cells, per-cell borders and fills, vertical alignment,
-  nested tables
+  nested tables, captions
 - **Borders and fills:** 18 line styles, gradients (linear, radial, conic,
   square), image fills
 - **Objects:** pictures (embedded as base64), text boxes, equations (as

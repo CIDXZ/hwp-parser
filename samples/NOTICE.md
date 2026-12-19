@@ -37,6 +37,10 @@ as test input, under its MIT License:
 source, modified: its font names, numbering, text, links and an equation try to
 add markup to the output. The snapshots prove that they can't.
 
+`captions-nested-table.hwpx` is built on the same file, with a new body: captions
+on tables and shapes, a table inside a table, and text with and without real
+strikethrough.
+
 The parser itself is licensed under MPL-2.0 (see `../LICENSE`).
 
 If you want to contribute a sample, it must be a document you made yourself,

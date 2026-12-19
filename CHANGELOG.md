@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.3
+
+Fixed:
+
+- HWPX: ordinary text was often marked as struck through, in HTML and Markdown.
+  Hancom writes `strikeout shape="3D"` for text that has no strikethrough. Real
+  strikethrough is still kept.
+- Captions of tables were dropped in both formats, including the
+  "(단위: 천명, %)" lines that give a table its units. HWPX also dropped the
+  captions of pictures and shapes. They now appear before or after their object,
+  on the side the document puts them. In HTML, the caption of a floating object
+  no longer covers it.
+- Markdown: a table inside a table cell keeps its rows and columns, as an inline
+  HTML `<table>`. It used to be flattened into lines of text.
+- HWP: a group with several text boxes kept only the last one.
+- Markdown: a `|` in an equation inside a table no longer splits the cell.
+
 ## 0.3.2
 
 Security. Update if you show converted documents from people you don't trust:

@@ -50,6 +50,8 @@ struct Renderer<'a> {
     /// Footnote labels keep counting across sections so they stay unique.
     note_offset: usize,
     endnote_offset: usize,
+    /// How many tables we are inside of.
+    table_depth: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -61,7 +63,7 @@ struct Style {
 
 impl<'a> Renderer<'a> {
     fn new(doc: &'a HwpDocument, mode: Mode, opts: MarkdownOptions) -> Self {
-        Renderer { doc, mode, opts, num: NumberingState::new(), note_offset: 0, endnote_offset: 0 }
+        Renderer { doc, mode, opts, num: NumberingState::new(), note_offset: 0, endnote_offset: 0, table_depth: 0 }
     }
 
     fn md(&self) -> bool {
@@ -151,7 +153,12 @@ impl<'a> Renderer<'a> {
                 ContentItem::Equation(eq) => {
                     let s = eq.script.trim();
                     if !s.is_empty() {
-                        blocks.push(if self.md() { md_code(s) } else { s.to_string() });
+                        blocks.push(match (self.md(), self.table_depth) {
+                            (false, _) => s.to_string(),
+                            (true, 0) => md_code(s),
+                            // A bare "|" ends the cell, even inside a code span.
+                            (true, _) => md_code(s).replace('|', "\\|"),
+                        });
                     }
                 }
                 ContentItem::Drawing(_) => {}
@@ -353,6 +360,7 @@ impl<'a> Renderer<'a> {
             return blocks.into_iter().filter(|b| !b.trim().is_empty()).collect::<Vec<_>>().join(sep);
         }
 
+        self.table_depth += 1;
         let mut grid: Vec<Vec<String>> = vec![vec![String::new(); cols]; rows];
         for cell in &t.cells {
             let (r, c) = (cell.row as usize, cell.col as usize);
@@ -365,9 +373,14 @@ impl<'a> Renderer<'a> {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            let joiner = if self.md() { "<br>" } else { " " };
-            grid[r][c] = parts.join(joiner);
+            grid[r][c] = if self.md() {
+                // A nested table starts and ends its own line.
+                parts.join("<br>").replace("<br><table>", "<table>").replace("</table><br>", "</table>")
+            } else {
+                parts.join(" ")
+            };
         }
+        self.table_depth -= 1;
 
         // Drop columns and rows that are empty everywhere (arrow columns in
         // flow charts, spacer rows).
@@ -380,6 +393,15 @@ impl<'a> Renderer<'a> {
         let cols = keep_cols.len();
         if grid.is_empty() || cols == 0 {
             return String::new();
+        }
+
+        // Markdown has no syntax for a table inside a table cell, but allows
+        // inline HTML there, which keeps the rows and columns.
+        if in_cell && self.md() && grid.len() > 1 && cols > 1 {
+            let row_html = |row: &Vec<String>| {
+                format!("<tr>{}</tr>", row.iter().map(|c| format!("<td>{}</td>", c)).collect::<String>())
+            };
+            return format!("<table>{}</table>", grid.iter().map(row_html).collect::<String>());
         }
 
         if in_cell {

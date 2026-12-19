@@ -12,6 +12,7 @@
 //! `hp:switch` blocks), the `hp:default` branch is used because it carries
 //! the same units as the binary format.
 
+use crate::caption::{place_floating, place_inline, Caption, Side};
 use crate::model::*;
 use crate::xml::{self, Element, Node};
 use crate::zip::ZipArchive;
@@ -528,7 +529,8 @@ fn parse_char_pr(c: &Element) -> CharShape {
         cs.underline_color = color_attr(u, "color");
     }
     if let Some(s) = c.child("strikeout") {
-        cs.strikeout = !matches!(s.attr("shape"), None | Some("NONE"));
+        // "3D" is what Hancom writes for text that is not struck through.
+        cs.strikeout = !matches!(s.attr("shape"), None | Some("NONE") | Some("3D"));
         cs.strikeout_color = color_attr(s, "color");
     }
     cs
@@ -856,8 +858,9 @@ impl<'a> SectionReader<'a> {
             // Overlapped characters (e.g. a circled digit) show their text.
             "compose" => b.push_str(&e.attr_text("composeText").unwrap_or_default()),
             "tbl" => {
+                let caption = self.caption(e);
                 let t = self.table(e);
-                b.embedded.push(ContentItem::Table(t));
+                b.embedded.extend(place_inline(vec![ContentItem::Table(t)], caption));
             }
             _ => {
                 for (item, as_char) in self.shape(e) {
@@ -944,7 +947,23 @@ impl<'a> SectionReader<'a> {
         }
     }
 
-    /// Drawing objects. Returns each item with its treat-as-char flag.
+    fn caption(&mut self, e: &Element) -> Option<Caption> {
+        let c = e.child("caption")?;
+        Some(Caption {
+            side: match c.attr("side") {
+                Some("LEFT") => Side::Left,
+                Some("RIGHT") => Side::Right,
+                Some("TOP") => Side::Top,
+                _ => Side::Bottom,
+            },
+            width: uint(c, "width"),
+            gap: uint(c, "gap"),
+            content: self.sub_list(c),
+        })
+    }
+
+    /// Drawing objects with their caption. Returns each item with its
+    /// treat-as-char flag.
     fn shape(&mut self, e: &Element) -> Vec<(ContentItem, bool)> {
         let (width, height) = match e.child("sz") {
             Some(sz) => (uint(sz, "width"), uint(sz, "height")),
@@ -953,27 +972,27 @@ impl<'a> SectionReader<'a> {
         let position = gso_position(e);
         let as_char = position.as_char;
 
-        let item = match e.name {
+        let items = match e.name {
             "pic" => {
                 let id = e
                     .find("img")
                     .and_then(|img| img.attr("binaryItemIDRef"))
                     .and_then(|r| self.bin_ids.get(r))
                     .unwrap_or(0);
-                ContentItem::Picture(Picture { bin_data_id: id, width, height, position })
+                vec![ContentItem::Picture(Picture { bin_data_id: id, width, height, position })]
             }
-            "equation" => ContentItem::Equation(Equation {
+            "equation" => vec![ContentItem::Equation(Equation {
                 script: e.child("script").map(|s| s.text()).unwrap_or_default().trim_end().to_string(),
                 width,
                 height,
                 font_size: uint(e, "baseUnit"),
                 color: color_attr(e, "textColor"),
                 position,
-            }),
+            })],
             "rect" | "ellipse" | "arc" | "polygon" | "curve" | "line" | "connectLine" | "textart" => {
                 if let Some(dt) = e.child("drawText") {
                     let content = self.sub_list(dt);
-                    ContentItem::TextBox(TextBox { width, height, content, position })
+                    vec![ContentItem::TextBox(TextBox { width, height, content, position })]
                 } else {
                     let shape_type = match e.name {
                         "line" | "connectLine" => DrawingType::Line,
@@ -983,7 +1002,7 @@ impl<'a> SectionReader<'a> {
                         "curve" => DrawingType::Curve,
                         _ => DrawingType::Rectangle,
                     };
-                    ContentItem::Drawing(Drawing { shape_type, width, height, position })
+                    vec![ContentItem::Drawing(Drawing { shape_type, width, height, position })]
                 }
             }
             "container" => {
@@ -991,13 +1010,19 @@ impl<'a> SectionReader<'a> {
                 // with the group, so they inherit its treat-as-char flag.
                 let mut out = Vec::new();
                 for c in e.elements() {
-                    out.extend(self.shape(c).into_iter().map(|(item, _)| (item, as_char)));
+                    out.extend(self.shape(c).into_iter().map(|(item, _)| item));
                 }
-                return out;
+                out
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         };
-        vec![(item, as_char)]
+        let caption = self.caption(e);
+        let items = if as_char {
+            place_inline(items, caption)
+        } else {
+            place_floating(items, caption, width, height, position)
+        };
+        items.into_iter().map(|item| (item, as_char)).collect()
     }
 }
 
